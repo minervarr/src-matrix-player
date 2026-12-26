@@ -2,7 +2,7 @@
 //
 // Split out of db.cpp because that file was already carrying the library, the
 // settings, the roots and the EQ assignments, and this doubles its size. The
-// seam is core/src/db_schema.h; both halves define methods on the same Db and
+// seam is src/db_schema.h; both halves define methods on the same Db and
 // share one sqlite3 connection, so there is no second handle to keep in step.
 //
 // The design rule this file exists to enforce: play_events is the ONLY stored

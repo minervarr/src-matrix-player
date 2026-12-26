@@ -50,7 +50,7 @@ static int pickOutputRate(int inRate, const std::vector<int>& supported) {
 }
 
 // The Reference EQ's one word-length reduction is ae::Requantizer
-// (framework/audio_engine/core/include/core/dsp/requantize.h), owned by
+// (framework/AudioEngine/include/core/dsp/requantize.h), owned by
 // PlayerWindow as requant_ so its dither sequence and per-channel feedback
 // continue across callbacks and are reset at every track start. It replaced
 // TpdfQuantizer/NoiseShapedQuantizer here, which scaled to the int32 grid and
@@ -194,9 +194,9 @@ static std::vector<panels::TerminusListRow> drawSettingsList(
 // vk_canvas (core/text_util.hh) so other apps can reuse them.
 
 // splitNameModifier() and its two helpers used to live here, file-static.
-// They moved to core/src/variants.cpp when album-variant grouping arrived:
+// They moved to src/variants.cpp when album-variant grouping arrived:
 // the grouping and this file MUST split names identically, or a group's key
-// disagrees with the tile that represents it. See core/include/core/variants.h.
+// disagrees with the tile that represents it. See include/core/variants.h.
 
 // ── Window creation ──────────────────────────────────────────────────────────
 // MAIN_CLASS, kFixedWindowStyle/kFixedWindowExStyle, and the window-creation/
@@ -363,7 +363,7 @@ bool PlayerWindow::create(std::unique_ptr<Host> injectedHost) {
         if (!albums_.empty()) {
             // Keyed on BOTH names, because the two sides of this join do not
             // agree on what "album" means. Track::album is the ALBUM TAG
-            // (core/src/library.cpp:452); Album::name is the FOLDER name
+            // (src/library.cpp:452); Album::name is the FOLDER name
             // (library.cpp:216). In a library whose folders are download
             // hashes — o241ulhlce88b, kshhopakagi1b — those never match, so
             // the old `a.name == t.album` comparison joined NOTHING and every
@@ -6692,7 +6692,7 @@ void PlayerWindow::seedBtEditFromDevice() {
     // sampleRate and bits are AOSP bitmasks, and both label functions switch on
     // a single bit — so anything else falls through to "" and the button draws
     // EMPTY. Two values reach here that are not single bits: a BtCodecPref that
-    // has never been written defaults both fields to 0 (core/include/core/db.h),
+    // has never been written defaults both fields to 0 (include/core/db.h),
     // and a config read back from a stack that reported a CAPABILITY rather
     // than a selection carries a union such as 0xF (44.1|48|88.2|96) or 0x7
     // (16|24|32).
@@ -7406,7 +7406,7 @@ void PlayerWindow::drawEqSettings(Canvas& canvas, const LayoutRect& area) {
 
 // ── Playlists section ───────────────────────────────────────────────────────
 //
-// Three generated lists, each of which IS its query (see core/include/core/db.h):
+// Three generated lists, each of which IS its query (see include/core/db.h):
 // nothing is stored, so nothing can drift from the listening log.
 //
 // This is a SECTION, not a panel — the fifth sidebar row, drawn into the same

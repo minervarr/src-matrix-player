@@ -5,7 +5,7 @@
 #include <thread>
 
 // Decoding runs through audio_engine's backends (libFLAC, libmpg123, the
-// DFF/DSF parsers) — see core/src/decoder.cpp. Format is chosen by magic
+// DFF/DSF parsers) — see src/decoder.cpp. Format is chosen by magic
 // bytes, never by extension. WAV is the one exception, still on vendored
 // dr_wav, because the engine has no WAV decoder.
 

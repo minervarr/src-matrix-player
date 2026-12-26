@@ -3,7 +3,7 @@
 #include "sqlite3.h"
 #include <cstdint>
 
-// PRIVATE to core/src/ — deliberately not under include/core/, because nothing
+// PRIVATE to src/ — deliberately not under include/core/, because nothing
 // outside these two translation units may see a sqlite3*. It exists only so
 // db.cpp's migration runner can drive the listening-analytics half that lives
 // in db_stats.cpp, without either file reaching into the other's statics.

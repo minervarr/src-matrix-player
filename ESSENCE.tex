@@ -1,0 +1,59 @@
+% SPDX-License-Identifier: AGPL-3.0-or-later
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}\usepackage{lmodern}\usepackage[margin=2.2cm]{geometry}\usepackage{enumitem}
+\newcommand{\code}[1]{\texttt{#1}}
+\title{ESSENCE: src\_MatrixPlayer}\author{Matrix Player}\date{2026-12-26}
+\begin{document}\maketitle
+
+\section{What this repository is}
+The essential code of Matrix Player, a bit-perfect music player that drives a USB DAC directly and bypasses the operating system mixer. It is the part that is identical on every platform: the library scanner and database, the decoder front end, the EQ catalogue and DSP glue, and the \emph{whole graphical interface}. The interface is the same on desktop and phone (project directive, this project only), so \code{gui/} lives here and not in a platform repository.
+
+It defines libraries only, never an executable:
+\begin{itemize}[nosep]
+\item \code{matrix\_core} (static): scan, SQLite database, album variants, facets, credits, statistics, EQ manager and profiles, decoder front end (\code{include/core/*.h}, \code{src/*.cpp}).
+\item \code{matrix\_gui} (object library): player view, layouts, themes, icons, settings panels, the entry point \code{gui\_main.cc} that defines \code{app\_shell\_main()} (\code{gui/src}).
+\item Helpers: \code{matrix\_player\_runtime(<exe>)} (copies the EQ catalogue, bundled themes, compiled shaders and shipped fonts beside an executable), \code{cmake/MatrixFonts.cmake}, \code{cmake/MatrixSlangc.cmake}, \code{patches/} (soxr patch applied to a copy in the build tree).
+\item Data: \code{eq\_profiles.json}, \code{assets/themes}, \code{assets/icons} (icon font and \code{matrix-player.svg}, the only icon: each platform exports its own format), \code{assets/fonts} (submodule of the font repository \code{assets-fonts}, kept at this mount point because the font list and the min-text-size generator read it by path).
+\end{itemize}
+\code{cmake -S src\_MatrixPlayer -B build} configures standalone (siblings \code{src\_VkCanvasLbLaw} and \code{src\_VulkanFontEngine} must be checked out next to it, see below) and builds the two libraries.
+
+\section{What is deliberately NOT inside}
+\begin{itemize}[nosep]
+\item The executable, the window/input/surface glue (Wayland, Win32, Android), the program's \code{main()}: the Host of \code{app\_shell} is per platform.
+\item The platform audio back-ends and system links behind \code{audio\_output.h}: ALSA, JACK, BlueZ A2DP, the PipeWire codec probe, the LG speaker and Sony headphone transports (all in \code{src\_linux\_MatrixPlayer/glue}), AAudio, AOAS, the Android codec/media-session bridges (\code{src\_android\_MatrixPlayer/native}). The seams stay here as headers and macros: \code{audio\_output.h}, \code{media\_session.hh}, \code{bt\_codec.hh} and the \code{MATRIX\_HAVE\_*} switches in \code{player\_view.*}; a platform adds the directory holding its \code{os/} folder to the include path.
+\item Build and run scripts, packaging, desktop files, udev rules, icons other than the \code{.svg}, Gradle/Kotlin/Java: platform repositories.
+\item Tests, developer tools (\code{theme\_pack}, \code{ui\_capture}, \code{icon\_preview}, the Python generators of icons, Terminus glyphs and the EQ index), benchmarks: \code{test\_MatrixPlayer}. Documentation: \code{doc\_MatrixPlayer}.
+\item The Windows leftovers (\code{wasapi\_output.*}, \code{app.rc}, \code{app.ico}, the Windows branch of the old executable CMake, the PowerShell scripts) are kept in \code{test\_MatrixPlayer/windows\_pending}: \code{src\_windows\_MatrixPlayer} is intentionally incomplete (it needs paid certificates) and was not touched. When it is finished it takes them from there.
+\item Personal configuration (database, log, atlas cache, user themes): written at run time under the state directory chosen by \code{MATRIX\_STATE\_HOME}.
+\end{itemize}
+
+\section{Bundled libraries (submodules, folders named like the library)}
+\begin{description}[nosep]
+\item[\code{framework/AudioEngine}] (\code{src\_AudioEngine}): USB/ALSA/JACK/BlueZ backends, FLAC/MP3/DSD decoders, DSP. Linked by \code{matrix\_core} and the GUI.
+\item[\code{framework/ArchiveEngine}] (\code{src\_ArchiveEngine}): only \code{arc\_fs} (paths, walk, media index); the archive, net and tag modules are forced OFF.
+\item[\code{framework/LgSpeakerControl}] (\code{src\_LgSpeakerControl}): the portable core \code{xboom\_core} (LG XBOOM speaker protocol). The RFCOMM transport is Linux glue in the platform repository.
+\item[\code{framework/SonyHeadphones}] (\code{src\_SonyHeadphones}): the portable C core \code{sonyCore}. Same remark for the transport.
+\item[\code{third\_party/soxr}, \code{third\_party/libjpeg-turbo}]: upstream submodules (resampler, JPEG decode for album art); plus the vendored single files in \code{third\_party/} (SQLite amalgamation, \code{json.hpp}, \code{stb\_image.h}, \code{dr\_flac.h}, \code{dr\_wav.h}).
+\end{description}
+\textbf{Not yet submodules (pending, not forgotten).} \code{src\_VkCanvasLbLaw} (canvas, UI toolkit, \code{app\_shell}) and \code{src\_VulkanFontEngine} are sibling checkouts found through \code{VK\_CANVAS\_DIR} and \code{FONT\_ENGINE\_DIR} (default \code{../src\_VkCanvasLbLaw}, \code{../src\_VulkanFontEngine}). They were being refactored while this repository was reorganised, so no pointer exists to keep or bump. A later pass adds them as submodules named \code{src\_VkCanvasLbLaw} and \code{src\_VulkanFontEngine} (the canvas looks for a bundled \code{src\_VulkanFontEngine} first) once both are final, and sets the two variables to those folders.
+
+\section{What each platform repository must provide}
+\begin{enumerate}[nosep]
+\item The engines first: \code{add\_subdirectory(src\_MatrixPlayer)} configures every library above (set \code{MATRIX\_BT\_CODEC\_SOURCE} and \code{MATRIX\_MEDIA\_SESSION\_SOURCE} before it if the platform has its own halves of those seams).
+\item The window glue and the \code{Host} that owns \code{main()} (for the canvas: the recipe \code{doc\_VkCanvasLbLaw/recipes}; working copy in \code{src\_linux\_MatrixPlayer/glue/wayland}).
+\item The executable: \code{add\_executable(matrix\_player <host> <platform audio sources>)}, \code{target\_link\_libraries(... matrix\_gui <platform libs>)}, the \code{MATRIX\_HAVE\_*} definitions it implements (ALSA, JACK, BLUETOOTH, XBOOM, SONY, AAUDIO, AOAS), then \code{matrix\_player\_runtime(matrix\_player)}.
+\item Build and run scripts, packaging (Arch \code{.zst}, APK), icon export from \code{assets/icons/matrix-player.svg}, system rules (udev), signing.
+\end{enumerate}
+
+\section{How another application would embed it}
+Add this repository as a submodule, \code{add\_subdirectory} it, link \code{matrix\_core} alone to reuse the library engine (scan, DB, EQ, decode), or \code{matrix\_gui} to reuse the interface. Only \code{matrix\_core} is free of graphics dependencies (it needs \code{ae\_core}, \code{sqlite3}, \code{arc\_fs}).
+
+\section{Decisions and their undo}
+\begin{itemize}[nosep]
+\item \code{core/} flattened to the root (\code{include/}, \code{src/}); \code{gui/} stays a folder because it is a second library. Undo: \code{git revert}.
+\item \code{patches/} stays: the soxr patch is a build need (the pinned upstream does not configure with current CMake/GCC) and must travel with the essential build.
+\item \code{assets/fonts} keeps its name although the repository is \code{assets-fonts}: it is data, not a library, and its path is part of the shipped font list.
+\item Bundled framework folders are named like the library without the \code{src\_} prefix (\code{LgSpeakerControl}, \code{AudioEngine}, ...), as the project owner asked.
+\item \code{matrix\_core} keeps its two folder-watch backends (inotify/POSIX and Windows) in \code{src/os/}: they are selected by \code{PLATFORM\_ID} inside the library, so a consumer sees one portable API. Moving them into the platform repositories is a possible later step.
+\end{itemize}
+\end{document}

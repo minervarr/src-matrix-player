@@ -67,7 +67,7 @@ endif()
 # This does NOT change any result: errno is the only thing dropped, and nothing
 # in this tree reads errno after a math call. It is emphatically NOT
 # -ffast-math, which would license reassociation and flush-to-zero and destroy
-# the bit-exactness the DSP is built around (see framework/audio_engine/
+# the bit-exactness the DSP is built around (see framework/AudioEngine/
 # tests/dsp_null_test.cpp). Do not "upgrade" it.
 #
 # Appended to the global flags for the same reason as MATRIX_ARCH_LEVEL above:
@@ -94,10 +94,10 @@ endif()
 # is not "wrong" in a numerical sense — it is arguably more accurate — but it
 # is DIFFERENT, and this project's whole DSP contract is that speed comes from
 # removing overhead and never from touching the signal (rule 9 in
-# framework/audio_engine/CLAUDE.md).
+# framework/AudioEngine/CLAUDE.md).
 #
 # Measured, not assumed: with -march=native and contraction left at the
-# default, framework/audio_engine/tests/dsp_null_test.cpp fails test [2]
+# default, framework/AudioEngine/tests/dsp_null_test.cpp fails test [2]
 # (EqProcessor vs frozen scalar oracle) at line 481. With this flag it passes
 # all 15681922 checks. That means every -DMATRIX_ARCH_LEVEL build — including
 # the v3/v4/znver4 tarballs `scripts/linux/build.sh --share` produces — was
@@ -120,7 +120,7 @@ endif()
 
 # -stdlib=libc++ on Windows/Clang only: MSYS2 UCRT64's Clang 22 ships against
 # GCC 16's libstdc++ headers by default, and a plain std::map<std::string, T>
-# ::operator[] (core/src/db.cpp's FileCache cache) fails to compile against
+# ::operator[] (src/db.cpp's FileCache cache) fails to compile against
 # them — a real incompatibility in libstdc++'s _Rb_tree internals under Clang's
 # frontend, not a bug in this project's code (confirmed: the identical
 # translation unit compiles clean with -stdlib=libc++, LLVM's own standard
@@ -243,51 +243,35 @@ set(ARC_BUILD_ARCHIVE OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_NET     OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_TAG     OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_FS      ON  CACHE BOOL "" FORCE)
-add_subdirectory(framework/archive_engine/core archive_engine_build)
+add_subdirectory(framework/ArchiveEngine archive_engine_build)
 
 # ---------- audio_engine (framework/, firstparty submodule) ----------
 # Defines ae_core (INTERFACE), ae_usb (STATIC, cross-platform), and on Linux
 # ae_alsa/ae_jack automatically when ALSA headers / jack2 pkg-config are found.
-add_subdirectory(framework/audio_engine)
+add_subdirectory(framework/AudioEngine)
 
-# ---------- xboom (LG XBOOM speaker control link, framework/, firstparty) ----------
-# The speaker's OWN volume over its RFCOMM/SPP channel — never the A2DP stream.
-# Linux only (BlueZ RFCOMM); the library skips its platform target with a
-# warning when the BlueZ headers are missing, and gui/ keys off the TARGET.
+# ---------- LgSpeakerControl (LG XBOOM speaker control link, framework/, firstparty) ----------
+# The speaker's OWN volume over its RFCOMM/SPP channel, never the A2DP stream. The submodule is the
+# portable core (xboom_core); the transport that opens the channel is platform glue and lives in the
+# platform repository (src_linux_MatrixPlayer: BlueZ RFCOMM). Linux only today.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # framework/xboom is the portable core (src_LgSpeakerControl); framework/xboom_linux is its
-    # Linux platform repository (BlueZ RFCOMM transport, src_linux_LgSpeakerControl). The
-    # C ABI shared library is only for front ends that bind it, so it is not built here.
-    set(XBOOM_BUILD_FFI OFF CACHE BOOL "" FORCE)
-    add_subdirectory(framework/xboom xboom_build)
-    add_subdirectory(framework/xboom_linux xboom_linux_build)
+    add_subdirectory(framework/LgSpeakerControl LgSpeakerControl_build)
 endif()
 
-# ---------- sony headphones (Sony MDR control link, framework/, firstparty) ----------
-# The headphones' OWN settings (noise cancelling, equaliser, battery) over their
-# RFCOMM channel — never the A2DP stream. framework/sony is the portable C11 core
-# (src_SonyHeadphones); framework/sony_linux is its Linux transport
-# (src_linux_SonyHeadphones, kernel RFCOMM sockets, no BlueZ library needed).
+# ---------- SonyHeadphones (Sony MDR control link, framework/, firstparty) ----------
+# The headphones' OWN settings (noise cancelling, equaliser, battery) over their RFCOMM channel, never
+# the A2DP stream. The submodule is the portable C11 core (sonyCore); the RFCOMM transport is platform
+# glue (src_linux_MatrixPlayer). Linux only today.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(framework/sony sony_build)
-    add_subdirectory(framework/sony_linux sony_linux_build)
+    add_subdirectory(framework/SonyHeadphones SonyHeadphones_build)
 endif()
 
-# ---------- vk_canvas (Vulkan 2D canvas engine, framework/, firstparty submodule) ----------
-# The font engine is its OWN submodule (framework/vulkan_font_engine), no longer
-# nested inside vk_canvas. One variable tells vk_canvas where it is.
-add_subdirectory(${VK_CANVAS_DIR}/core vk_canvas_build)
-
-
-# Linux platform backend: builds vk_canvas_wayland (raw Wayland + xkbcommon).
-# The Windows equivalent (win32_platform.cc) has no such subdirectory —
-# framework/vk_canvas/platform/windows is vk_canvas's own standalone demo
-# project; this app instead compiles win32_platform.cc directly as one of its
-# own sources (see gui/CMakeLists.txt), matching that library's own convention
-# for consumers.
-if(NOT WIN32)
-    add_subdirectory(${VK_CANVAS_DIR}/platform/linux vk_canvas_linux_build)
-endif()
+# ---------- vk_canvas (Vulkan 2D canvas engine, sibling checkout) ----------
+# src_VkCanvasLbLaw is the essential canvas: vk_canvas_engine / vk_canvas_text / vk_canvas_ui, no window
+# code. Its font engine (src_VulkanFontEngine, FONT_ENGINE_DIR) is a separate sibling checkout. The window,
+# input and surface glue (Wayland, Win32, Android) is NOT part of either: each platform repository of this
+# application provides it (see ESSENCE.tex and doc_VkCanvasLbLaw/recipes).
+add_subdirectory(${VK_CANVAS_DIR} vk_canvas_build)
 
 # ---------- sqlite3 (vendored amalgamation, third_party/) ----------
 add_library(sqlite3 STATIC third_party/sqlite3.c)
@@ -410,18 +394,72 @@ if(TARGET text_edge_probe)
 endif()
 
 # ---------- matrix_core (portable library: scan/db/eq/decode) ----------
-add_subdirectory(core)
+# Portable static lib: library scan/DB/EQ/decode. Zero OS headers except the guarded #ifdef _WIN32 MMCSS
+# block in decoder.cpp and the per-platform FolderWatcher backend under src/os/ (windows_folder_watch.cpp on
+# Windows, linux_folder_watch.cpp elsewhere, Android included; see include/core/library.h).
+add_library(matrix_core STATIC
+    src/library.cpp
+    src/variants.cpp
+    src/facets.cpp
+    src/credits.cpp
+    src/db.cpp
+    src/db_stats.cpp
+    src/stats.cpp
+    src/streamer_db.cpp
+    src/eq_manager.cpp
+    src/eq_profiles.cpp
+    src/decoder.cpp
+    $<IF:$<PLATFORM_ID:Windows>,src/os/windows_folder_watch.cpp,src/os/linux_folder_watch.cpp>
+)
 
-# (matrix_vkc_bench, the optional vk_compute benchmark, now lives in test_MatrixPlayer.)
+target_include_directories(matrix_core PUBLIC
+    include
+    ${MATRIX_SRC_ROOT}/third_party
+    ${SOXR_SOURCE_DIR}/src)
 
-# ---------- matrix_player (gui/, the executable) ----------
+# arc_fs is PUBLIC because include/core/streamer_db.h's search-path helper
+# is arc::fs::ancestorsUpTo(): the header names it, so a consumer needs it too.
+target_link_libraries(matrix_core PUBLIC ae_core sqlite3 arc_fs)
+
+# Decode goes through AudioEngine's backends (see src/decoder.cpp). Each is
+# optional at the engine's end (libFLAC is a submodule and libmpg123 is a
+# download), so link and advertise only what this build actually produced,
+# and let decoder.cpp compile the matching branches out.
+foreach(_codec flac mp3 dsd nava)
+    string(TOUPPER ${_codec} _CODEC)
+    if(TARGET ae_${_codec})
+        target_link_libraries(matrix_core PRIVATE ae_${_codec})
+        target_compile_definitions(matrix_core PRIVATE MATRIX_HAVE_${_CODEC}=1)
+    elseif(NOT _codec STREQUAL "nava")   # nava is opt-in (AE_NAVA_DIR), so no warning
+        message(WARNING "ae_${_codec} not built: matrix_player will not decode ${_CODEC}.")
+    endif()
+endforeach()
+
+if(MSVC)
+    target_compile_options(matrix_core PRIVATE /W3)
+else()
+    target_compile_options(matrix_core PRIVATE -Wall)
+endif()
+
+if(WIN32)
+    target_compile_definitions(matrix_core PRIVATE NOMINMAX UNICODE _UNICODE)
+    target_link_libraries(matrix_core PRIVATE avrt)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(matrix_core PRIVATE Threads::Threads)
+endif()
+
+# ---------- matrix_gui (the shared GUI: gui/) ----------
+# An OBJECT library of the portable GUI (player view, layouts, themes, icons, settings panels). It defines
+# NO executable: the platform repository builds the program from it (src_linux_MatrixPlayer,
+# src_android_MatrixPlayer, ...) adding its window glue, audio back-ends and entry point.
 add_subdirectory(gui)
 
-# (matrix_decoder_probe and matrix_ab_test now live in test_MatrixPlayer.)
+# (Tests, developer tools and the headless UI capture live in test_MatrixPlayer.)
 
-# When built as a subproject (test_MatrixPlayer), hand the global compiler flags set above
-# (-fno-math-errno, -ffp-contract=off, MATRIX_ARCH_LEVEL) back to the parent so that the test
-# executables are compiled exactly like the program (as in the monolith, where they were global).
+# When built as a subproject (test_MatrixPlayer, a platform repository), hand the global compiler flags set
+# above (-fno-math-errno, -ffp-contract=off, MATRIX_ARCH_LEVEL) back to the parent so that every executable
+# of the parent is compiled exactly like the program.
 if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}" PARENT_SCOPE)
     set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS}"   PARENT_SCOPE)

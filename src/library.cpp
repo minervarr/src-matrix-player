@@ -21,7 +21,7 @@
 #include <FLAC/metadata.h>
 #include "dr_wav.h"
 // The storage vocabulary: a walk that cannot throw, and the stat that comes
-// with it. See framework/archive_engine.
+// with it. See framework/ArchiveEngine.
 #include "arc/fs/walk.hh"
 #include "arc/fs/media_index.hh"
 
@@ -54,7 +54,7 @@ void lowerAscii(std::string& s) {
 } // namespace
 
 // Release-type classification (Album/EP/Single/Remix) moved to
-// core/src/variants.cpp — it is pure string/Track logic, and living beside
+// src/variants.cpp — it is pure string/Track logic, and living beside
 // the variant grouping that consumes it means core/tests/variants_test.cc
 // links it directly. Declared in core/variants.h.
 

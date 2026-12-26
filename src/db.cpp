@@ -869,7 +869,7 @@ void Db::removeEqHeadphone(const std::string& name, const std::string& source,
 }
 
 // The listening log (play_events) and every query derived from it live in
-// db_stats.cpp — see core/src/db_schema.h for the seam between the two.
+// db_stats.cpp — see src/db_schema.h for the seam between the two.
 
 void Db::savePlaybackState(const PlaybackState& st) {
     if (!impl_->db || st.filePath.empty()) return;

@@ -1041,7 +1041,7 @@ private:
     bool                searchEmptyDirty_ = true;
     void markSearchEmptyDirty() { searchEmptyDirty_ = true; }
 
-    // Album variants (see core/include/core/variants.h). The grid shows one
+    // Album variants (see include/core/variants.h). The grid shows one
     // tile per GROUP — its best member — instead of one per folder, so the
     // same release held twice (Deluxe beside standard, 24/96 beside 16/44.1)
     // stops appearing as near-duplicate tiles. Derived from albums_ by a pure
@@ -1898,14 +1898,14 @@ private:
     bool ensureBtClaim();
 #endif
 #ifdef MATRIX_HAVE_XBOOM
-    // The speaker's own control link (framework/xboom), opened on the first
+    // The speaker's own control link (framework/LgSpeakerControl), opened on the first
     // volume key — not at output selection, so merely choosing a speaker never
     // takes its single control channel from the phone app. Closed by NAME
     // wherever output_ is closed. UI thread only (its worker is internal).
     SpeakerVolume    speakerVol_;
 #endif
 #ifdef MATRIX_HAVE_SONY
-    // The headphones' OWN settings link (framework/sony), opened when a Sony headphone
+    // The headphones' OWN settings link (framework/SonyHeadphones), opened when a Sony headphone
     // is the connected Bluetooth route and closed when it goes. UI thread only.
     headphones::HeadphoneControl headphones_;
 #endif

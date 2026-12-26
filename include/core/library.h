@@ -146,7 +146,7 @@ void purgeStaleFiles(std::vector<Album>& albums, int& removedCount);
 // Recursive directory-tree watcher with a ~500ms coalescing debounce.
 // Platform backend (ReadDirectoryChangesW on Windows, inotify on Linux) is
 // hidden behind this opaque Impl so the header stays OS-header-free; see
-// core/src/os/windows_folder_watch.cpp / linux_folder_watch.cpp.
+// src/os/windows_folder_watch.cpp / linux_folder_watch.cpp.
 class FolderWatcher {
 public:
     using Callback = std::function<void(const std::string& root)>;
