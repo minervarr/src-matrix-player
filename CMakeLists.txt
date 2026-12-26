@@ -1,14 +1,20 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("matrix_player")
 
-# ---- Shared first-party libraries: ONE checkout of each, as SIBLING repositories of src_MatrixPlayer
-# (../src_VkCanvasLbLaw, ../src_VulkanFontEngine). Override either with -DVK_CANVAS_DIR=... -DFONT_ENGINE_DIR=...
+# ---- Bundled first-party libraries, as submodules named like their repositories:
+# third_party/src_VkCanvasLbLaw (the canvas) and, nested inside it, src_VulkanFontEngine (ONE copy of the font
+# engine). Override either with -DVK_CANVAS_DIR=... -DFONT_ENGINE_DIR=... to build against another checkout.
 # MATRIX_SRC_ROOT is this repository's root: it replaces CMAKE_SOURCE_DIR so that the program also
 # builds as a subproject of test_MatrixPlayer (where CMAKE_SOURCE_DIR is the test repository).
 set(MATRIX_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "root of src_MatrixPlayer (also read by matrix_player_runtime in a parent scope)")
-get_filename_component(MINERVARR_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
-set(VK_CANVAS_DIR   "${MINERVARR_ROOT}/src_VkCanvasLbLaw"    CACHE PATH "src_VkCanvasLbLaw checkout (shared)")
-set(FONT_ENGINE_DIR "${MINERVARR_ROOT}/src_VulkanFontEngine" CACHE PATH "src_VulkanFontEngine checkout (shared)")
+set(VK_CANVAS_DIR   "${CMAKE_CURRENT_LIST_DIR}/third_party/src_VkCanvasLbLaw" CACHE PATH "src_VkCanvasLbLaw (bundled submodule)")
+set(FONT_ENGINE_DIR "${VK_CANVAS_DIR}/src_VulkanFontEngine" CACHE PATH "src_VulkanFontEngine (nested in the canvas submodule)")
+# The build-time generator min_text_size lives in test_VulkanFontEngine (developer repository, not bundled):
+# a sibling checkout is used when present; otherwise pass -DFONT_ENGINE_TEST_DIR=<checkout>.
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_VulkanFontEngine/tools/min_text_size/CMakeLists.txt")
+    get_filename_component(_matrix_vfe_test "${CMAKE_CURRENT_LIST_DIR}/../test_VulkanFontEngine" ABSOLUTE)
+    set(FONT_ENGINE_TEST_DIR "${_matrix_vfe_test}" CACHE PATH "test_VulkanFontEngine checkout (min_text_size generator)")
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,7 +73,7 @@ endif()
 # This does NOT change any result: errno is the only thing dropped, and nothing
 # in this tree reads errno after a math call. It is emphatically NOT
 # -ffast-math, which would license reassociation and flush-to-zero and destroy
-# the bit-exactness the DSP is built around (see framework/AudioEngine/
+# the bit-exactness the DSP is built around (see framework/src_AudioEngine/
 # tests/dsp_null_test.cpp). Do not "upgrade" it.
 #
 # Appended to the global flags for the same reason as MATRIX_ARCH_LEVEL above:
@@ -94,10 +100,10 @@ endif()
 # is not "wrong" in a numerical sense — it is arguably more accurate — but it
 # is DIFFERENT, and this project's whole DSP contract is that speed comes from
 # removing overhead and never from touching the signal (rule 9 in
-# framework/AudioEngine/CLAUDE.md).
+# framework/src_AudioEngine/CLAUDE.md).
 #
 # Measured, not assumed: with -march=native and contraction left at the
-# default, framework/AudioEngine/tests/dsp_null_test.cpp fails test [2]
+# default, framework/src_AudioEngine/tests/dsp_null_test.cpp fails test [2]
 # (EqProcessor vs frozen scalar oracle) at line 481. With this flag it passes
 # all 15681922 checks. That means every -DMATRIX_ARCH_LEVEL build — including
 # the v3/v4/znver4 tarballs `scripts/linux/build.sh --share` produces — was
@@ -243,19 +249,19 @@ set(ARC_BUILD_ARCHIVE OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_NET     OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_TAG     OFF CACHE BOOL "" FORCE)
 set(ARC_BUILD_FS      ON  CACHE BOOL "" FORCE)
-add_subdirectory(framework/ArchiveEngine archive_engine_build)
+add_subdirectory(framework/src_ArchiveEngine archive_engine_build)
 
 # ---------- audio_engine (framework/, firstparty submodule) ----------
 # Defines ae_core (INTERFACE), ae_usb (STATIC, cross-platform), and on Linux
 # ae_alsa/ae_jack automatically when ALSA headers / jack2 pkg-config are found.
-add_subdirectory(framework/AudioEngine)
+add_subdirectory(framework/src_AudioEngine)
 
 # ---------- LgSpeakerControl (LG XBOOM speaker control link, framework/, firstparty) ----------
 # The speaker's OWN volume over its RFCOMM/SPP channel, never the A2DP stream. The submodule is the
 # portable core (xboom_core); the transport that opens the channel is platform glue and lives in the
 # platform repository (src_linux_MatrixPlayer: BlueZ RFCOMM). Linux only today.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(framework/LgSpeakerControl LgSpeakerControl_build)
+    add_subdirectory(framework/src_LgSpeakerControl LgSpeakerControl_build)
 endif()
 
 # ---------- SonyHeadphones (Sony MDR control link, framework/, firstparty) ----------
@@ -263,7 +269,7 @@ endif()
 # the A2DP stream. The submodule is the portable C11 core (sonyCore); the RFCOMM transport is platform
 # glue (src_linux_MatrixPlayer). Linux only today.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(framework/SonyHeadphones SonyHeadphones_build)
+    add_subdirectory(framework/src_SonyHeadphones SonyHeadphones_build)
 endif()
 
 # ---------- vk_canvas (Vulkan 2D canvas engine, sibling checkout) ----------

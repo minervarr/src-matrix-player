@@ -1898,14 +1898,14 @@ private:
     bool ensureBtClaim();
 #endif
 #ifdef MATRIX_HAVE_XBOOM
-    // The speaker's own control link (framework/LgSpeakerControl), opened on the first
+    // The speaker's own control link (framework/src_LgSpeakerControl), opened on the first
     // volume key — not at output selection, so merely choosing a speaker never
     // takes its single control channel from the phone app. Closed by NAME
     // wherever output_ is closed. UI thread only (its worker is internal).
     SpeakerVolume    speakerVol_;
 #endif
 #ifdef MATRIX_HAVE_SONY
-    // The headphones' OWN settings link (framework/SonyHeadphones), opened when a Sony headphone
+    // The headphones' OWN settings link (framework/src_SonyHeadphones), opened when a Sony headphone
     // is the connected Bluetooth route and closed when it goes. UI thread only.
     headphones::HeadphoneControl headphones_;
 #endif

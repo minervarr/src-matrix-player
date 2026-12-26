@@ -15,7 +15,7 @@ It defines libraries only, never an executable:
 \item Helpers: \code{matrix\_player\_runtime(<exe>)} (copies the EQ catalogue, bundled themes, compiled shaders and shipped fonts beside an executable), \code{cmake/MatrixFonts.cmake}, \code{cmake/MatrixSlangc.cmake}, \code{patches/} (soxr patch applied to a copy in the build tree).
 \item Data: \code{eq\_profiles.json}, \code{assets/themes}, \code{assets/icons} (icon font and \code{matrix-player.svg}, the only icon: each platform exports its own format), \code{assets/fonts} (submodule of the font repository \code{assets-fonts}, kept at this mount point because the font list and the min-text-size generator read it by path).
 \end{itemize}
-\code{cmake -S src\_MatrixPlayer -B build} configures standalone (siblings \code{src\_VkCanvasLbLaw} and \code{src\_VulkanFontEngine} must be checked out next to it, see below) and builds the two libraries.
+\code{cmake -S src\_MatrixPlayer -B build} configures standalone (the canvas and font engine are bundled submodules; the build-time generator \code{min\_text\_size} is found in a sibling \code{test\_VulkanFontEngine} or through \code{-DFONT\_ENGINE\_TEST\_DIR}) and builds the two libraries.
 
 \section{What is deliberately NOT inside}
 \begin{itemize}[nosep]
@@ -29,13 +29,13 @@ It defines libraries only, never an executable:
 
 \section{Bundled libraries (submodules, folders named like the library)}
 \begin{description}[nosep]
-\item[\code{framework/AudioEngine}] (\code{src\_AudioEngine}): USB/ALSA/JACK/BlueZ backends, FLAC/MP3/DSD decoders, DSP. Linked by \code{matrix\_core} and the GUI.
-\item[\code{framework/ArchiveEngine}] (\code{src\_ArchiveEngine}): only \code{arc\_fs} (paths, walk, media index); the archive, net and tag modules are forced OFF.
-\item[\code{framework/LgSpeakerControl}] (\code{src\_LgSpeakerControl}): the portable core \code{xboom\_core} (LG XBOOM speaker protocol). The RFCOMM transport is Linux glue in the platform repository.
-\item[\code{framework/SonyHeadphones}] (\code{src\_SonyHeadphones}): the portable C core \code{sonyCore}. Same remark for the transport.
+\item[\code{framework/src\_AudioEngine}] (\code{src\_AudioEngine}): USB/ALSA/JACK/BlueZ backends, FLAC/MP3/DSD decoders, DSP. Linked by \code{matrix\_core} and the GUI.
+\item[\code{framework/src\_ArchiveEngine}] (\code{src\_ArchiveEngine}): only \code{arc\_fs} (paths, walk, media index); the archive, net and tag modules are forced OFF.
+\item[\code{framework/src\_LgSpeakerControl}] (\code{src\_LgSpeakerControl}): the portable core \code{xboom\_core} (LG XBOOM speaker protocol). The RFCOMM transport is Linux glue in the platform repository.
+\item[\code{framework/src\_SonyHeadphones}] (\code{src\_SonyHeadphones}): the portable C core \code{sonyCore}. Same remark for the transport.
 \item[\code{third\_party/soxr}, \code{third\_party/libjpeg-turbo}]: upstream submodules (resampler, JPEG decode for album art); plus the vendored single files in \code{third\_party/} (SQLite amalgamation, \code{json.hpp}, \code{stb\_image.h}, \code{dr\_flac.h}, \code{dr\_wav.h}).
+\item[\code{third\_party/src\_VkCanvasLbLaw}] (\code{src\_VkCanvasLbLaw}): canvas, UI toolkit and \code{app\_shell} (shared GUI). It nests \code{src\_VulkanFontEngine}, the single copy of the font engine (\code{FONT\_ENGINE\_DIR} defaults to it); \code{VK\_CANVAS\_DIR} can point to another checkout.
 \end{description}
-\textbf{Not yet submodules (pending, not forgotten).} \code{src\_VkCanvasLbLaw} (canvas, UI toolkit, \code{app\_shell}) and \code{src\_VulkanFontEngine} are sibling checkouts found through \code{VK\_CANVAS\_DIR} and \code{FONT\_ENGINE\_DIR} (default \code{../src\_VkCanvasLbLaw}, \code{../src\_VulkanFontEngine}). They were being refactored while this repository was reorganised, so no pointer exists to keep or bump. A later pass adds them as submodules named \code{src\_VkCanvasLbLaw} and \code{src\_VulkanFontEngine} (the canvas looks for a bundled \code{src\_VulkanFontEngine} first) once both are final, and sets the two variables to those folders.
 
 \section{What each platform repository must provide}
 \begin{enumerate}[nosep]

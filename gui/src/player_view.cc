@@ -50,7 +50,7 @@ static int pickOutputRate(int inRate, const std::vector<int>& supported) {
 }
 
 // The Reference EQ's one word-length reduction is ae::Requantizer
-// (framework/AudioEngine/include/core/dsp/requantize.h), owned by
+// (framework/src_AudioEngine/include/core/dsp/requantize.h), owned by
 // PlayerWindow as requant_ so its dither sequence and per-channel feedback
 // continue across callbacks and are reset at every track start. It replaced
 // TpdfQuantizer/NoiseShapedQuantizer here, which scaled to the int32 grid and

@@ -21,7 +21,7 @@
 #include <FLAC/metadata.h>
 #include "dr_wav.h"
 // The storage vocabulary: a walk that cannot throw, and the stat that comes
-// with it. See framework/ArchiveEngine.
+// with it. See framework/src_ArchiveEngine.
 #include "arc/fs/walk.hh"
 #include "arc/fs/media_index.hh"
 

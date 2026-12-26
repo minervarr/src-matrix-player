@@ -7,15 +7,18 @@
 [submodule "assets/fonts"]
 	path = assets/fonts
 	url = https://github.com/minervarr/assets-fonts
-[submodule "framework/AudioEngine"]
-	path = framework/AudioEngine
+[submodule "framework/src_AudioEngine"]
+	path = framework/src_AudioEngine
 	url = https://github.com/minervarr/src_AudioEngine.git
-[submodule "framework/ArchiveEngine"]
-	path = framework/ArchiveEngine
+[submodule "framework/src_ArchiveEngine"]
+	path = framework/src_ArchiveEngine
 	url = https://github.com/minervarr/src_ArchiveEngine.git
-[submodule "framework/SonyHeadphones"]
-	path = framework/SonyHeadphones
+[submodule "framework/src_SonyHeadphones"]
+	path = framework/src_SonyHeadphones
 	url = https://github.com/minervarr/src_SonyHeadphones.git
-[submodule "framework/LgSpeakerControl"]
-	path = framework/LgSpeakerControl
+[submodule "framework/src_LgSpeakerControl"]
+	path = framework/src_LgSpeakerControl
 	url = https://github.com/minervarr/src_LgSpeakerControl.git
+[submodule "third_party/src_VkCanvasLbLaw"]
+	path = third_party/src_VkCanvasLbLaw
+	url = https://github.com/minervarr/src_VkCanvasLbLaw.git

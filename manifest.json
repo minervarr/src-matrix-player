@@ -5,7 +5,7 @@
   "language": "C++17",
   "ui_framework": "vk_canvas",
   "audio_engine": {
-    "path": "framework/AudioEngine"
+    "path": "framework/src_AudioEngine"
   },
   "database": "sqlite3"
 }

@@ -54,7 +54,7 @@ target_include_directories(matrix_gui PUBLIC
     ${MATRIX_SRC_ROOT}/third_party
     ${SOXR_SOURCE_DIR}/src
     ${CMAKE_BINARY_DIR}/generated
-    ${MATRIX_SRC_ROOT}/framework/AudioEngine)
+    ${MATRIX_SRC_ROOT}/framework/src_AudioEngine)
 
 if(MSVC)
     target_compile_options(matrix_gui PRIVATE /W3)
