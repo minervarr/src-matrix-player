@@ -10,7 +10,7 @@ The essential code of Matrix Player, a bit-perfect music player that drives a US
 
 It defines libraries only, never an executable:
 \begin{itemize}[nosep]
-\item \code{matrix\_core} (static): scan, SQLite database, album variants, facets, credits, statistics, EQ manager and profiles, decoder front end (\code{include/core/*.h}, \code{src/*.cpp}).
+\item \code{matrix\_core} (static): scan, SQLite database, album variants, facets, credits, statistics, EQ manager and profiles, decoder front end (\code{include/core/*.h}, \code{src/*.cpp}). Defined in \code{cmake/MatrixCore.cmake}, an includable file, so a build that does not go through the root file (Android) defines the very same target.
 \item \code{matrix\_gui} (object library): player view, layouts, themes, icons, settings panels, the entry point \code{gui\_main.cc} that defines \code{app\_shell\_main()} (\code{gui/src}).
 \item Helpers: \code{matrix\_player\_runtime(<exe>)} (copies the EQ catalogue, bundled themes, compiled shaders and shipped fonts beside an executable), \code{cmake/MatrixFonts.cmake}, \code{cmake/MatrixSlangc.cmake}, \code{patches/} (soxr patch applied to a copy in the build tree).
 \item Data: \code{eq\_profiles.json}, \code{assets/themes}, \code{assets/icons} (icon font and \code{matrix-player.svg}, the only icon: each platform exports its own format), \code{assets/fonts} (submodule of the font repository \code{assets-fonts}, kept at this mount point because the font list and the min-text-size generator read it by path).
