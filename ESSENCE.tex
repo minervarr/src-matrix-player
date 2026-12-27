@@ -34,13 +34,13 @@ It defines libraries only, never an executable:
 \item[\code{framework/src\_LgSpeakerControl}] (\code{src\_LgSpeakerControl}): the portable core \code{xboom\_core} (LG XBOOM speaker protocol). The RFCOMM transport is Linux glue in the platform repository.
 \item[\code{framework/src\_SonyHeadphones}] (\code{src\_SonyHeadphones}): the portable C core \code{sonyCore}. Same remark for the transport.
 \item[\code{third\_party/soxr}, \code{third\_party/libjpeg-turbo}]: upstream submodules (resampler, JPEG decode for album art); plus the vendored single files in \code{third\_party/} (SQLite amalgamation, \code{json.hpp}, \code{stb\_image.h}, \code{dr\_flac.h}, \code{dr\_wav.h}).
-\item[\code{third\_party/src\_VkCanvasLbLaw}] (\code{src\_VkCanvasLbLaw}): canvas, UI toolkit and \code{app\_shell} (shared GUI). It nests \code{src\_VulkanFontEngine}, the single copy of the font engine (\code{FONT\_ENGINE\_DIR} defaults to it); \code{VK\_CANVAS\_DIR} can point to another checkout.
+\item[\code{third\_party/src\_VulkanCanvas}] (\code{src\_VulkanCanvas}): canvas, UI toolkit and \code{app\_shell} (shared GUI). It nests \code{src\_VulkanFontEngine}, the single copy of the font engine (\code{FONT\_ENGINE\_DIR} defaults to it); \code{VK\_CANVAS\_DIR} can point to another checkout.
 \end{description}
 
 \section{What each platform repository must provide}
 \begin{enumerate}[nosep]
 \item The engines first: \code{add\_subdirectory(src\_MatrixPlayer)} configures every library above (set \code{MATRIX\_BT\_CODEC\_SOURCE} and \code{MATRIX\_MEDIA\_SESSION\_SOURCE} before it if the platform has its own halves of those seams).
-\item The window glue and the \code{Host} that owns \code{main()} (for the canvas: the recipe \code{doc\_VkCanvasLbLaw/recipes}; working copy in \code{src\_linux\_MatrixPlayer/glue/wayland}).
+\item The window glue and the \code{Host} that owns \code{main()} (for the canvas: the recipe \code{doc\_VulkanCanvas/recipes}; working copy in \code{src\_linux\_MatrixPlayer/glue/wayland}).
 \item The executable: \code{add\_executable(matrix\_player <host> <platform audio sources>)}, \code{target\_link\_libraries(... matrix\_gui <platform libs>)}, the \code{MATRIX\_HAVE\_*} definitions it implements (ALSA, JACK, BLUETOOTH, XBOOM, SONY, AAUDIO, AOAS), then \code{matrix\_player\_runtime(matrix\_player)}.
 \item Build and run scripts, packaging (Arch \code{.zst}, APK), icon export from \code{assets/icons/matrix-player.svg}, system rules (udev), signing.
 \end{enumerate}

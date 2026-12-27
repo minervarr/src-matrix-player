@@ -19,6 +19,6 @@
 [submodule "framework/src_LgSpeakerControl"]
 	path = framework/src_LgSpeakerControl
 	url = https://github.com/minervarr/src_LgSpeakerControl.git
-[submodule "third_party/src_VkCanvasLbLaw"]
-	path = third_party/src_VkCanvasLbLaw
-	url = https://github.com/minervarr/src_VkCanvasLbLaw.git
+[submodule "third_party/src_VulkanCanvas"]
+	path = third_party/src_VulkanCanvas
+	url = https://github.com/minervarr/src_VulkanCanvas.git

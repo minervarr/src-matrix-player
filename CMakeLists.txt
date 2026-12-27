@@ -2,12 +2,12 @@ cmake_minimum_required(VERSION 3.22.1)
 project("matrix_player")
 
 # ---- Bundled first-party libraries, as submodules named like their repositories:
-# third_party/src_VkCanvasLbLaw (the canvas) and, nested inside it, src_VulkanFontEngine (ONE copy of the font
+# third_party/src_VulkanCanvas (the canvas) and, nested inside it, src_VulkanFontEngine (ONE copy of the font
 # engine). Override either with -DVK_CANVAS_DIR=... -DFONT_ENGINE_DIR=... to build against another checkout.
 # MATRIX_SRC_ROOT is this repository's root: it replaces CMAKE_SOURCE_DIR so that the program also
 # builds as a subproject of test_MatrixPlayer (where CMAKE_SOURCE_DIR is the test repository).
 set(MATRIX_SRC_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "root of src_MatrixPlayer (also read by matrix_player_runtime in a parent scope)")
-set(VK_CANVAS_DIR   "${CMAKE_CURRENT_LIST_DIR}/third_party/src_VkCanvasLbLaw" CACHE PATH "src_VkCanvasLbLaw (bundled submodule)")
+set(VK_CANVAS_DIR   "${CMAKE_CURRENT_LIST_DIR}/third_party/src_VulkanCanvas" CACHE PATH "src_VulkanCanvas (bundled submodule)")
 set(FONT_ENGINE_DIR "${VK_CANVAS_DIR}/src_VulkanFontEngine" CACHE PATH "src_VulkanFontEngine (nested in the canvas submodule)")
 # The build-time generator min_text_size lives in test_VulkanFontEngine (developer repository, not bundled):
 # a sibling checkout is used when present; otherwise pass -DFONT_ENGINE_TEST_DIR=<checkout>.
@@ -273,10 +273,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # ---------- vk_canvas (Vulkan 2D canvas engine, sibling checkout) ----------
-# src_VkCanvasLbLaw is the essential canvas: vk_canvas_engine / vk_canvas_text / vk_canvas_ui, no window
+# src_VulkanCanvas is the essential canvas: vk_canvas_engine / vk_canvas_text / vk_canvas_ui, no window
 # code. Its font engine (src_VulkanFontEngine, FONT_ENGINE_DIR) is a separate sibling checkout. The window,
 # input and surface glue (Wayland, Win32, Android) is NOT part of either: each platform repository of this
-# application provides it (see ESSENCE.tex and doc_VkCanvasLbLaw/recipes).
+# application provides it (see ESSENCE.tex and doc_VulkanCanvas/recipes).
 add_subdirectory(${VK_CANVAS_DIR} vk_canvas_build)
 
 # ---------- sqlite3 (vendored amalgamation, third_party/) ----------
