@@ -54,6 +54,6 @@ Add this repository as a submodule, \code{add\_subdirectory} it, link \code{matr
 \item \code{patches/} stays: the soxr patch is a build need (the pinned upstream does not configure with current CMake/GCC) and must travel with the essential build.
 \item \code{assets/fonts} keeps its name although the repository is \code{assets-fonts}: it is data, not a library, and its path is part of the shipped font list.
 \item Bundled framework folders are named like the library without the \code{src\_} prefix (\code{LgSpeakerControl}, \code{AudioEngine}, ...), as the project owner asked.
-\item \code{matrix\_core} keeps its two folder-watch backends (inotify/POSIX and Windows) in \code{src/os/}: they are selected by \code{PLATFORM\_ID} inside the library, so a consumer sees one portable API. Moving them into the platform repositories is a possible later step.
+\item \code{matrix\_core} keeps the inotify folder watcher (\code{src/os/}), common to Linux and Android. Windows sets \code{MATRIX\_FOLDER\_WATCH\_SOURCE} to its own, \code{src\_windows\_MatrixPlayer/os/windows\_folder\_watch.cpp}.
 \end{itemize}
 \end{document}

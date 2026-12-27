@@ -6,8 +6,13 @@
 #   include(${MATRIX_SRC_ROOT}/cmake/MatrixCore.cmake)
 #
 # Portable static lib. Zero OS headers except the guarded #ifdef _WIN32 MMCSS block in decoder.cpp and the
-# per-platform FolderWatcher backend under src/os/ (windows_folder_watch.cpp on Windows, linux_folder_watch.cpp
-# elsewhere, Android included; see include/core/library.h).
+# FolderWatcher backend (inotify in src/os/; other systems supply their own, see MATRIX_FOLDER_WATCH_SOURCE below).
+# The folder watcher: inotify (Linux and Android) by default. Windows sets this to its own implementation
+# (src_windows_MatrixPlayer/os/windows_folder_watch.cpp) before including this file.
+if(NOT MATRIX_FOLDER_WATCH_SOURCE)
+    set(MATRIX_FOLDER_WATCH_SOURCE "${MATRIX_SRC_ROOT}/src/os/linux_folder_watch.cpp")
+endif()
+
 add_library(matrix_core STATIC
     ${MATRIX_SRC_ROOT}/src/library.cpp
     ${MATRIX_SRC_ROOT}/src/variants.cpp
@@ -20,7 +25,7 @@ add_library(matrix_core STATIC
     ${MATRIX_SRC_ROOT}/src/eq_manager.cpp
     ${MATRIX_SRC_ROOT}/src/eq_profiles.cpp
     ${MATRIX_SRC_ROOT}/src/decoder.cpp
-    $<IF:$<PLATFORM_ID:Windows>,${MATRIX_SRC_ROOT}/src/os/windows_folder_watch.cpp,${MATRIX_SRC_ROOT}/src/os/linux_folder_watch.cpp>
+    ${MATRIX_FOLDER_WATCH_SOURCE}
 )
 
 target_include_directories(matrix_core PUBLIC
