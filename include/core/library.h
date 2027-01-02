@@ -75,12 +75,16 @@ struct Album {
 void computeAlbumQualityStats(const std::vector<Track>& tracks,
                               int& avgSampleRate, bool& hasDsd);
 
-// Vorbis comments that name a person or a company ("COMPOSER=...",
-// "LABEL=..."), one entry per kept tag, from every FLAC in `tracks`.
-// WAV has no Vorbis block, so it contributes nothing. The grouping into
-// roles is credits::fromTags(); this only reads. A missing file is skipped.
+// Vorbis/freeform tags that name a person or a company ("COMPOSER=...",
+// "LABEL=..."), one entry per kept tag, from every FLAC/M4A in `tracks`.
+// WAV has no such block, so it contributes nothing. The grouping into roles
+// is credits::fromTags(); this only reads. A missing file is skipped.
+// M4A `INVOLVEDPEOPLE` (Qobuz's full role string, also in release.json's
+// `performers`) and FLAC equivalents are returned as whole blocks through
+// `performerBlocks` for credits::fromQobuzPerformers().
 void readAlbumCreditTags(const std::vector<Track>& tracks,
-                         std::vector<std::string>& out);
+                         std::vector<std::string>& out,
+                         std::vector<std::string>* performerBlocks = nullptr);
 
 std::vector<Album> scanLibrary(const std::string& rootPath);
 

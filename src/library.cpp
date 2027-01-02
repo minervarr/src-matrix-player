@@ -921,20 +921,29 @@ static Track quickParseM4A(const std::string& path, int64_t size, int64_t mtime)
 }
 
 void readAlbumCreditTags(const std::vector<Track>& tracks,
-                         std::vector<std::string>& out) {
+                         std::vector<std::string>& out,
+                         std::vector<std::string>* performerBlocks) {
     for (const Track& t : tracks) {
         std::string ext = fs::u8path(t.filePath).extension().u8string();
         lowerAscii(ext);
         if (ext == ".m4a") {
             Mp4FlacInfo info;
             if (!parseMp4FlacFile(t.filePath, info)) continue;
-            if (!info.tags.composer.empty()) {
+            if (!info.tags.involvedPeople.empty() && performerBlocks) {
+                performerBlocks->push_back(info.tags.involvedPeople);
+            } else if (!info.tags.composer.empty()) {
                 std::string c = info.tags.composer;
                 for (char& ch : c) if (ch == '/') ch = ';';
                 out.push_back("COMPOSER=" + c);
             }
+            for (const std::string& producer : info.tags.producers)
+                if (!producer.empty()) out.push_back("PRODUCER=" + producer);
             if (!info.tags.copyright.empty())
                 out.push_back("COPYRIGHT=" + info.tags.copyright);
+            if (!info.tags.label.empty())
+                out.push_back("LABEL=" + info.tags.label);
+            if (!info.tags.organization.empty())
+                out.push_back("ORGANIZATION=" + info.tags.organization);
             continue;
         }
         if (ext != ".flac") continue;
@@ -957,6 +966,13 @@ void readAlbumCreditTags(const std::vector<Track>& tracks,
                     const std::string_view s(entry, length);
                     const size_t eq = s.find('=');
                     if (eq == std::string_view::npos) continue;
+                    std::string key(s.substr(0, eq));
+                    lowerAscii(key);
+                    if (key == "involvedpeople" || key == "performers") {
+                        if (performerBlocks)
+                            performerBlocks->emplace_back(s.substr(eq + 1));
+                        continue;
+                    }
                     if (!credits::isCreditTag(s.substr(0, eq))) continue;
                     out.emplace_back(s);
                 }

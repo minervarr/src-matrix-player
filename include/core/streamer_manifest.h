@@ -12,6 +12,10 @@ struct StreamerTrackManifest {
     std::string title;
     std::string file;
     int         durationSec = 0;
+    std::string composer;
+    std::string performer;
+    std::string performers;   // Qobuz's full "Name, Role, ... - ..." credits
+    std::string copyright;
     std::string lyricsLrc;
     std::string lyricsJson;
 };
@@ -26,6 +30,8 @@ struct StreamerReleaseManifest {
     std::string artist;
     std::string releaseType;
     std::string productType;
+    std::string label;
+    std::string copyright;
     std::string artworkFile;      // highest-version artwork basename
     std::string descriptionFile;  // highest-version description basename
     std::string bookletFile;

@@ -155,18 +155,40 @@ int parseYearText(const std::string& s) {
     return 0;
 }
 
+std::string trimmedText(std::vector<uint8_t>& payload, size_t skip) {
+    if (payload.size() <= skip) return {};
+    const char* p = (const char*)payload.data() + skip;
+    return decodeTextPayload((const uint8_t*)p, payload.size() - skip, 1);
+}
+
+std::string upperAscii(std::string s) {
+    for (char& ch : s)
+        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
+    return s;
+}
+
 void parseIlst(Reader& r, const Box& ilst, Mp4TagInfo& tags) {
     for (const Box& item : r.children(ilst.off + ilst.header, ilst.off + ilst.size)) {
-        std::vector<uint8_t> itemPayload;
-        if (!r.readBoxPayload(item, 64 * 1024, itemPayload)) continue;
-        // Each item holds one or more `data` boxes (and possibly `mean`/`name`
-        // for freeform ---- atoms). Parse each data box in order.
+        const bool freeform = std::memcmp(item.type, "----", 4) == 0;
+        std::string freeformName;
+        // Each item holds one or more `data` boxes (and `mean`/`name` for
+        // freeform ---- atoms). Parse each child in order.
         uint64_t p = item.off + item.header;
         uint64_t e = item.off + item.size;
         while (p + 8 <= e) {
             Box child;
             if (!r.boxAt(p, e, child)) break;
             p += child.size;
+            if (freeform &&
+                (std::memcmp(child.type, "mean", 4) == 0 ||
+                 std::memcmp(child.type, "name", 4) == 0)) {
+                std::vector<uint8_t> payload;
+                if (!r.readBoxPayload(child, 4096, payload)) continue;
+                std::string text = trimmedText(payload, payload.size() >= 4 ? 4 : 0);
+                if (std::memcmp(child.type, "name", 4) == 0)
+                    freeformName = upperAscii(text);
+                continue;
+            }
             if (std::memcmp(child.type, "data", 4) != 0) continue;
             if (child.size < child.header + 8) continue;
             uint64_t body = child.off + child.header;
@@ -180,6 +202,25 @@ void parseIlst(Reader& r, const Box& ilst, Mp4TagInfo& tags) {
             if (!r.readAt(dataOff, payload.data(), payload.size())) continue;
             size_t len = payload.size();
             const uint8_t* data = payload.data();
+            if (freeform) {
+                const std::string text = decodeTextPayload(data, len,
+                                                           dataType == 2 ? 2 : 1);
+                if (freeformName == "INVOLVEDPEOPLE") {
+                    if (!text.empty()) {
+                        if (!tags.involvedPeople.empty()) tags.involvedPeople += " - ";
+                        tags.involvedPeople += text;
+                    }
+                } else if (freeformName == "PRODUCER") {
+                    if (!text.empty()) tags.producers.push_back(text);
+                } else if (freeformName == "ISRC") {
+                    tags.isrc = text;
+                } else if (freeformName == "LABEL") {
+                    if (tags.label.empty()) tags.label = text;
+                } else if (freeformName == "ORGANIZATION") {
+                    tags.organization = text;
+                }
+                continue;
+            }
             if (dataType == 0) {
                 // Binary atoms: trkn/disk/gnre. Text atoms with type 0 are
                 // accepted as UTF-8 too.

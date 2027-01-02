@@ -24,6 +24,11 @@ struct Mp4TagInfo {
     std::string composer;
     std::string copyright;
     std::string isrc;
+    // iTunes freeform (----) atoms used by Qobuz/Streamer releases.
+    std::string involvedPeople;              // "Name, Role, Role - ..."
+    std::vector<std::string> producers;      // PRODUCER (one value per data box)
+    std::string label;                       // LABEL
+    std::string organization;                // ORGANIZATION
     int trackNumber = 0;
     int discNumber  = 0;
     int year        = 0;

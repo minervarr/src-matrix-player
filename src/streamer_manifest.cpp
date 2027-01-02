@@ -64,6 +64,10 @@ bool loadStreamerReleaseManifest(const std::string& releaseDir,
         out.artist = strOr(doc, "artist");
         out.releaseType = strOr(doc, "release_type");
         out.productType = strOr(doc, "product_type");
+        out.label = strOr(doc, "label");
+        auto qb = doc.find("qobuz");
+        if (qb != doc.end() && qb->is_object())
+            out.copyright = strOr(*qb, "copyright");
 
         auto assetsIt = doc.find("assets");
         if (assetsIt != doc.end() && assetsIt->is_object()) {
@@ -83,6 +87,17 @@ bool loadStreamerReleaseManifest(const std::string& releaseDir,
                 tm.title = strOr(t, "title");
                 tm.file = strOr(t, "file");
                 tm.durationSec = intOr(t, "duration", 0);
+                tm.composer = strOr(t, "composer");
+                tm.performer = strOr(t, "performer");
+                tm.performers = strOr(t, "performers");
+                tm.copyright = strOr(t, "copyright");
+                if (tm.performers.empty()) {
+                    auto tq = t.find("qobuz");
+                    if (tq != t.end() && tq->is_object()) {
+                        tm.performers = strOr(*tq, "performers");
+                        if (tm.copyright.empty()) tm.copyright = strOr(*tq, "copyright");
+                    }
+                }
                 auto ly = t.find("lyrics");
                 if (ly != t.end() && ly->is_object()) {
                     tm.lyricsLrc = strOr(*ly, "lrc");

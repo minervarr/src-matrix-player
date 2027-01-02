@@ -55,4 +55,11 @@ bool isCreditTag(std::string_view key);
 // contains ';' is several people.
 std::vector<CreditLine> fromTags(const std::vector<std::string>& entries);
 
+// Parses Qobuz's `performers` credit string(s), one per track:
+// "Name, Role, Role - Other Name, Role". Unlike audio tags this carries the
+// separate roles (composer, producer, engineer, instrument, ...), so each
+// role lands in its own line and act instead of collapsing into Composer.
+// Names repeated across tracks are deduplicated per role.
+std::vector<CreditLine> fromQobuzPerformers(const std::vector<std::string>& performers);
+
 } // namespace credits
