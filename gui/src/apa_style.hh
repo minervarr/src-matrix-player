@@ -108,6 +108,32 @@ inline void drawLine(Canvas& canvas, const Style& st,
     }
 }
 
+inline float measureHeading1(Canvas& canvas, const Style& st,
+                             const std::string& text, float width) {
+    if (text.empty()) return 0.0f;
+    std::vector<std::string> lines;
+    wrapText(canvas, text, width, st.heading1, FontStyle::Bold, lines);
+    if (lines.empty()) lines.push_back(text);
+    return (float)lines.size() * st.heading1Advance;
+}
+
+inline float measureHeading2(Canvas& canvas, const Style& st,
+                             const std::string& text, float width) {
+    if (text.empty()) return 0.0f;
+    std::vector<std::string> lines;
+    wrapText(canvas, text, width, st.heading2, FontStyle::Bold, lines);
+    if (lines.empty()) lines.push_back(text);
+    return (float)lines.size() * st.heading2Advance;
+}
+
+inline float bodyHeight(const Style& st,
+                        const std::vector<rich_text::RichWrappedLine>& lines) {
+    float h = 0.0f;
+    for (const auto& ln : lines)
+        if (!ln.runs.empty()) h += st.bodyAdvance;
+    return h;
+}
+
 inline float drawHeading1(Canvas& canvas, const Style& st,
                           const std::string& text, float x, float width, float y,
                           float clipTop = -1.0e30f,

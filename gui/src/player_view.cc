@@ -3197,17 +3197,16 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
     // has its own heading, one step under the name. No cover, no tracks.
     if (albumWorld_ == AlbumWorld::Artist) {
         rcVariantTiles_.clear();
-        const float scroll = (float)artistScrollY_;
         const float innerW = std::max(1.0f, tp.w - pad * 2.0f);
         const float colW = std::min(metrics_.space(820.0f), innerW);
+        // One APA style ladder for every document page (see apa_style.hh).
+        const apa::Style apaStyle(metrics_);
         if (albumTextWrapW_ != colW) {
             albumDescLines_.clear();
             artistBioLines_.clear();
             albumDescRichLines_.clear();
             artistBioRichLines_.clear();
             creditSpans_.clear();
-            // One APA style ladder for every document page (see apa_style.hh).
-            const apa::Style apaStyle(metrics_);
             apa::wrapParagraphs(canvas, apaStyle, albumDescRich_, colW,
                                 albumDescRichLines_);
             apa::wrapParagraphs(canvas, apaStyle, artistBioRich_, colW,
@@ -3340,6 +3339,100 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         ap.columnW = colW;
         const ArtistPage page = layoutArtistPage(ap);
 
+        // Document-space layout pass, before anything is painted. This is
+        // also what makes a right-click track jump atomic: the target scroll
+        // is resolved from the same cached lines the draw below uses, so the
+        // first artist-world frame already shows the requested track details
+        // instead of flashing the top portrait for one frame.
+        trackDetailDocY_.assign(trackDetails_.size(), -1);
+        creditsDocY_ = -1;
+        float docY = page.proseY;
+        if (!artistBioRichLines_.empty()) {
+            docY += apa::measureHeading1(canvas, apaStyle, "About the artist",
+                                         page.columnW);
+            docY += metrics_.space(SP_SM);
+            docY += apa::bodyHeight(apaStyle, artistBioRichLines_);
+            docY += metrics_.space(SP_XL);
+        }
+        if (!trackDetails_.empty()) {
+            docY += apa::measureHeading1(canvas, apaStyle, "Track details",
+                                         page.columnW);
+            docY += metrics_.space(SP_SM);
+            for (size_t ti = 0; ti < trackDetails_.size(); ti++) {
+                const TrackDetail& td = trackDetails_[ti];
+                if (ti > 0) docY += metrics_.space(SP_LG);
+                trackDetailDocY_[ti] = (int)docY;
+                docY += (float)td.headingLines.size() * apaStyle.heading2Advance;
+                docY += (float)td.metaLines.size() * (apaStyle.body * 1.5f);
+                if (!td.metaLines.empty()) docY += metrics_.space(SP_XS);
+                bool firstRole = true;
+                for (const CreditSpan& span : td.spans) {
+                    if (span.roleFirst) {
+                        if (!firstRole) docY += apaStyle.paragraphGap;
+                        firstRole = false;
+                    }
+                    docY += apaStyle.bodyAdvance;
+                }
+            }
+            docY += metrics_.space(SP_XL);
+        }
+        if (!albumDescRichLines_.empty()) {
+            std::string base, mod;
+            splitNameModifier(album.displayName, base, mod);
+            if (base.empty())
+                base = album.displayName.empty() ? std::string("About this album")
+                                                 : album.displayName;
+            docY += apa::measureHeading1(canvas, apaStyle, base, page.columnW);
+            if (!mod.empty()) docY += metrics_.text.secondary * 1.35f;
+            docY += metrics_.space(SP_SM);
+            docY += apa::bodyHeight(apaStyle, albumDescRichLines_);
+        }
+        if (!creditSpans_.empty()) {
+            docY += metrics_.space(SP_XL);
+            creditsDocY_ = (int)docY;
+            docY += apa::measureHeading1(canvas, apaStyle, "Credits",
+                                         page.columnW);
+            docY += metrics_.space(SP_SM);
+            bool firstAct = true;
+            bool firstRole = true;
+            for (const CreditSpan& span : creditSpans_) {
+                if (span.heading) {
+                    if (!firstAct) docY += metrics_.space(SP_LG);
+                    firstAct = false;
+                    firstRole = true;
+                    docY += apaStyle.heading2Advance + metrics_.space(SP_XS);
+                } else {
+                    if (span.roleFirst) {
+                        if (!firstRole) docY += apaStyle.paragraphGap;
+                        firstRole = false;
+                    }
+                    docY += apaStyle.bodyAdvance;
+                }
+            }
+        }
+        artistWorldContentH_ = (int)(docY - tp.y + pad);
+        const int panelH = rcTrackPanel_.bottom - rcTrackPanel_.top;
+        if (pendingTrackJump_ >= 0) {
+            const int want = pendingTrackJump_;
+            pendingTrackJump_ = -1;
+            if (want >= 0 && want < (int)trackDetailDocY_.size() &&
+                trackDetailDocY_[want] >= 0) {
+                const int target = trackDetailDocY_[want] - rcTrackPanel_.top -
+                                   (int)metrics_.space(SP_XS);
+                const int clampedTarget = snapScroll(target, artistWorldContentH_,
+                                                     panelH, trackRowHeight_);
+                artistScrollY_ = clampedTarget;
+                const int pitch = std::max(1, trackRowHeight_);
+                artistRowScroll_ = {};
+                artistRowScroll_.row = clampedTarget / pitch;
+                artistRowScroll_.free = (float)(artistRowScroll_.row * pitch);
+            }
+        }
+        const int clamped = snapScroll(artistScrollY_, artistWorldContentH_,
+                                       panelH, trackRowHeight_);
+        if (clamped != artistScrollY_) { artistScrollY_ = clamped; markDirty(); }
+        const float scroll = (float)artistScrollY_;
+
         auto onScreen = [&](float y, float h) {
             return y + h >= tp.y && y <= tp.y + tp.h;
         };
@@ -3391,7 +3484,6 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         // APA 7 body text: double-spaced (line pitch = 2x the font size).
         // Geometry and drawing come from apa_style.hh so this page, Track
         // details, Credits and Signal chain cannot drift from one another.
-        const apa::Style apaStyle(metrics_);
         const float lineAdv = apaStyle.bodyAdvance;
         float yy = page.proseY - scroll;
         auto drawBody = [&](const std::vector<rich_text::RichWrappedLine>& lines) {
@@ -3432,7 +3524,6 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             for (size_t ti = 0; ti < trackDetails_.size(); ti++) {
                 TrackDetail& td = trackDetails_[ti];
                 if (ti > 0) yy += metrics_.space(SP_LG);
-                trackDetailDocY_[ti] = (int)(yy + scroll);
                 for (const auto& hl : td.headingLines) {
                     if (onScreen(yy, actAdv))
                         textOf(canvas).textStyled(hl, page.columnX, yy, creditAct,
@@ -3473,10 +3564,8 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             yy += metrics_.space(SP_SM);
             drawBody(albumDescRichLines_);
         }
-        creditsDocY_ = -1;
         if (!creditSpans_.empty()) {
             yy += metrics_.space(SP_XL);
-            creditsDocY_ = (int)(yy + scroll);
             drawHeading("Credits");
             yy += metrics_.space(SP_SM);
             bool firstAct = true;
@@ -3511,28 +3600,6 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 ? LayoutRect{ (int)page.columnX, (int)visTop,
                               (int)(page.columnX + page.columnW), (int)visBot }
                 : LayoutRect{ 0, 0, 0, 0 };
-        }
-        artistWorldContentH_ = (int)(yy + scroll - tp.y + pad);
-        const int panelH = rcTrackPanel_.bottom - rcTrackPanel_.top;
-        const int clamped = snapScroll(artistScrollY_, artistWorldContentH_,
-                                       panelH, trackRowHeight_);
-        if (clamped != artistScrollY_) { artistScrollY_ = clamped; markDirty(); }
-        if (pendingTrackJump_ >= 0) {
-            const int want = pendingTrackJump_;
-            pendingTrackJump_ = -1;
-            if (want >= 0 && want < (int)trackDetailDocY_.size() &&
-                trackDetailDocY_[want] >= 0) {
-                const int target = trackDetailDocY_[want] - rcTrackPanel_.top -
-                                   (int)metrics_.space(SP_XS);
-                const int clampedTarget = snapScroll(target, artistWorldContentH_,
-                                                     panelH, trackRowHeight_);
-                artistScrollY_ = clampedTarget;
-                const int pitch = std::max(1, trackRowHeight_);
-                artistRowScroll_ = {};
-                artistRowScroll_.row = clampedTarget / pitch;
-                artistRowScroll_.free = (float)(artistRowScroll_.row * pitch);
-                markDirty();
-            }
         }
         canvas.clearClip();
         return;
@@ -12811,8 +12878,14 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
                       trackRowHeight_ / 2;
         onMouseMove(x, y);
         onRButtonDown(x, y);
-        return albumWorld_ == AlbumWorld::Artist &&
-               pendingTrackJump_ == wantTrack;
+        if (albumWorld_ != AlbumWorld::Artist ||
+            pendingTrackJump_ != wantTrack)
+            return false;
+        // The jump must be resolved on the very first paint: no portrait
+        // frame may appear before the target track details.
+        drawFrame();
+        return pendingTrackJump_ < 0 && artistScrollY_ > 0 &&
+               rcArtistImg_.right <= rcArtistImg_.left;
     }
 
     if (state == "27-signal-chain") {
