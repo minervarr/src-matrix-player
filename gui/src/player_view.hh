@@ -77,6 +77,7 @@
 #include "bt_codec.hh"
 #include "ui_metrics.hh"
 #include "panels/settings_panels.hh"
+#include "rich_text.hh"
 
 // ── UI text sizing and geometry scale ──────────────────────────────────────
 //
@@ -1132,6 +1133,13 @@ private:
     std::string              artistBioText_;
     std::vector<std::string> albumDescLines_;
     std::vector<std::string> artistBioLines_;
+    // Parsed HTML/plain prose and its wrapped draw cache (paragraphs, <em>,
+    // <strong>, <br>, lists). The plain strings above remain the "has prose"
+    // test and preserve the exact sidecar bytes.
+    std::vector<rich_text::RichParagraph>    albumDescRich_;
+    std::vector<rich_text::RichParagraph>    artistBioRich_;
+    std::vector<rich_text::RichWrappedLine>  albumDescRichLines_;
+    std::vector<rich_text::RichWrappedLine>  artistBioRichLines_;
     // People named on this release, grouped by the kind of work they did.
     // creditSpans_ is the wrapped draw cache, rebuilt with the bio lines.
     // A heading names an act. A line is one role's names; `role` is the

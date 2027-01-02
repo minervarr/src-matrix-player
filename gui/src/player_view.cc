@@ -1254,7 +1254,7 @@ static std::string readWholeFile(const fsys::path& p, size_t maxBytes = 512 * 10
 // Highest-versioned text sidecar in `dir` whose (lowercased) name contains one
 // of the given needles — e.g. {"bio"} finds "v002_artist-bio.html". Streamer
 // never overwrites versioned assets, so the highest vNNN_ is the current one.
-// HTML-looking content is flattened to plain text.
+// The raw HTML/text bytes are returned; rich_text::parseRichText renders them.
 static std::string loadSidecarText(const fsys::path& dir,
                                    std::initializer_list<const char*> needles) {
     std::error_code ec;
@@ -1283,13 +1283,7 @@ static std::string loadSidecarText(const fsys::path& dir,
         if (ver > bestVersion) { bestVersion = ver; best = entry.path(); }
     }
     if (best.empty()) return {};
-    std::string raw = readWholeFile(best);
-    if (raw.empty()) return {};
-    auto ext = best.extension().u8string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-    bool looksHtml = (ext == ".html" || ext == ".htm" ||
-                      raw.find('<') != std::string::npos);
-    return looksHtml ? stripHtmlToPlain(raw) : raw;  // text_util.hh
+    return readWholeFile(best);
 }
 
 // "24/96" — compact badge for the track panel header, derived from real
@@ -3161,13 +3155,13 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         if (albumTextWrapW_ != colW) {
             albumDescLines_.clear();
             artistBioLines_.clear();
+            albumDescRichLines_.clear();
+            artistBioRichLines_.clear();
             creditSpans_.clear();
-            if (!albumDescText_.empty())
-                wrapText(canvas, albumDescText_, colW, metrics_.text.secondary,
-                         FontStyle::Roman, albumDescLines_);
-            if (!artistBioText_.empty())
-                wrapText(canvas, artistBioText_, colW, metrics_.text.secondary,
-                         FontStyle::Roman, artistBioLines_);
+            rich_text::wrapRichText(canvas, albumDescRich_, colW,
+                                    metrics_.text.secondary, albumDescRichLines_);
+            rich_text::wrapRichText(canvas, artistBioRich_, colW,
+                                    metrics_.text.secondary, artistBioRichLines_);
             // Peers share a size. The role is a caption reserved at the
             // right, measured at the size that line will draw, so a composer
             // and a lyricist are two lines of one act.
@@ -3328,12 +3322,13 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         const float lineAdv = metrics_.text.secondary * 1.5f;
         const float titleAdv = titleArtistAdvance(metrics_.text.title);
         float yy = page.proseY - scroll;
-        auto drawBody = [&](const std::vector<std::string>& lines) {
+        auto drawBody = [&](const std::vector<rich_text::RichWrappedLine>& lines) {
             for (const auto& ln : lines) {
-                if (ln.empty()) { yy += lineAdv * 0.6f; continue; }
+                if (ln.runs.empty()) { yy += lineAdv * 0.6f; continue; }
                 if (onScreen(yy, lineAdv))
-                    textOf(canvas).textStyled(ln, page.columnX, yy, metrics_.text.secondary,
-                                      toColor(CLR_TEXT_SECONDARY), FontStyle::Roman);
+                    rich_text::drawRichTextLine(canvas, ln, page.columnX, yy,
+                                                metrics_.text.secondary,
+                                                toColor(CLR_TEXT_SECONDARY));
                 yy += lineAdv;
             }
         };
@@ -3347,13 +3342,13 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 yy += titleAdv;
             }
         };
-        if (!artistBioLines_.empty()) {
+        if (!artistBioRichLines_.empty()) {
             drawHeading("About the artist");
             yy += metrics_.space(SP_SM);
-            drawBody(artistBioLines_);
+            drawBody(artistBioRichLines_);
             yy += metrics_.space(SP_XL);
         }
-        if (!albumDescLines_.empty()) {
+        if (!albumDescRichLines_.empty()) {
             std::string base, mod;
             splitNameModifier(album.displayName, base, mod);
             if (base.empty())
@@ -3366,7 +3361,7 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 yy += metrics_.text.secondary * 1.35f;
             }
             yy += metrics_.space(SP_SM);
-            drawBody(albumDescLines_);
+            drawBody(albumDescRichLines_);
         }
         if (!creditSpans_.empty()) {
             yy += metrics_.space(SP_XL);
@@ -4150,6 +4145,10 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
     artistBioText_.clear();
     albumDescLines_.clear();
     artistBioLines_.clear();
+    albumDescRich_.clear();
+    artistBioRich_.clear();
+    albumDescRichLines_.clear();
+    artistBioRichLines_.clear();
     albumCredits_.clear();
     creditSpans_.clear();
     albumTextWrapW_ = -1.0f;
@@ -4197,10 +4196,9 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
     if (StreamerDb* sdb = streamerDbForAlbumDir(albumDir.u8string())) {
         if (auto info = sdb->artistInfoForAlbum(a.name)) {
             if (!info->bioText.empty()) {
-                // Bio text sidecars from this downloader are HTML fragments
+                // Bio sidecars from this downloader are HTML fragments
                 // (e.g. "<p>...</p>"), same as the legacy bio.html convention.
-                bool looksHtml = info->bioText.find('<') != std::string::npos;
-                artistBioText_ = looksHtml ? stripHtmlToPlain(info->bioText) : info->bioText;
+                artistBioText_ = info->bioText;
             }
             if (!info->imagePath.empty())
                 requestArtistImage(info->imagePath, artistImageTargetSize());
@@ -4231,6 +4229,8 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
                 requestArtistImage(artistImg, artistImageTargetSize());
         }
     }
+    albumDescRich_ = rich_text::parseRichText(albumDescText_);
+    artistBioRich_ = rich_text::parseRichText(artistBioText_);
     albumCredits_ = credits::fromTags(creditTags);
 }
 
@@ -12436,6 +12436,20 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         if (idx < 0) return false;
         onAlbumSelected(idx);
         return true;
+    }
+
+    if (state == "22-artist-world") {
+        click(rcNavAlbum_);
+        for (int idx : gridIndices_) {
+            openAlbumView(idx);
+            if (albumDescRich_.empty() && artistBioRich_.empty()) continue;
+            albumWorld_ = AlbumWorld::Artist;
+            artistScrollY_ = 0;
+            artistRowScroll_ = {};
+            invalidate();
+            return true;
+        }
+        return false;
     }
 
     if (state == "30-settings") { click(rcNavSettings_); return true; }
