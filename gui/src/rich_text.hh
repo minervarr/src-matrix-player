@@ -27,7 +27,8 @@ struct RichRun {
 using RichParagraph = std::vector<RichRun>;
 
 struct RichWrappedLine {
-    std::vector<RichRun> runs;   // empty = paragraph gap
+    std::vector<RichRun> runs;
+    float indent = 0.0f;         // first-line paragraph indent (APA body text)
 };
 
 inline void appendRun(RichParagraph& p, const std::string& text, bool bold, bool italic) {
@@ -242,7 +243,8 @@ inline void appendWrappedRun(RichWrappedLine& line, const std::string& text,
 }
 
 inline void wrapRichText(Canvas& c, const std::vector<RichParagraph>& paras,
-                         float maxW, float size, std::vector<RichWrappedLine>& out) {
+                         float maxW, float size, std::vector<RichWrappedLine>& out,
+                         float firstLineIndent = 0.0f) {
     out.clear();
     if (maxW <= 0.0f) return;
     const float spaceW = TextCanvas::of(c).textWidthStyled(" ", size, FontStyle::Roman);
@@ -263,8 +265,7 @@ inline void wrapRichText(Canvas& c, const std::vector<RichParagraph>& paras,
                 }
             }
         }
-        if (pi > 0 && !out.empty() && !out.back().runs.empty())
-            out.push_back(RichWrappedLine{});   // paragraph gap
+        bool paragraphStart = true;   // APA first-line indent, no blank gap line
 
         for (const RichParagraph& hl : hardLines) {
             // Tokenize this hard line into words (space-separated).
@@ -297,23 +298,30 @@ inline void wrapRichText(Canvas& c, const std::vector<RichParagraph>& paras,
             finishWord();
 
             if (words.empty()) {
-                if (!out.empty() && !out.back().runs.empty())
-                    out.push_back(RichWrappedLine{});   // explicit blank line (<br><br>)
+                paragraphStart = true;   // blank line / <br><br> starts a paragraph
                 continue;
             }
 
             RichWrappedLine line;
             float lineW = 0.0f;
-            auto flushLine = [&]() {
-                if (!line.runs.empty()) out.push_back(std::move(line));
+            float lineMaxW = maxW;
+            auto beginLine = [&]() {
                 line = RichWrappedLine{};
+                line.indent = paragraphStart ? firstLineIndent : 0.0f;
+                lineMaxW = std::max(1.0f, maxW - line.indent);
                 lineW = 0.0f;
             };
+            auto flushLine = [&]() {
+                if (!line.runs.empty()) out.push_back(std::move(line));
+                paragraphStart = false;
+                beginLine();
+            };
+            beginLine();
             for (const Word& w : words) {
                 const float add = line.runs.empty() ? w.width : spaceW + w.width;
-                if (!line.runs.empty() && lineW + add > maxW) flushLine();
+                if (!line.runs.empty() && lineW + add > lineMaxW) flushLine();
                 if (line.runs.empty()) {
-                    if (w.width <= maxW) {
+                    if (w.width <= lineMaxW) {
                         for (const auto& r : w.runs)
                             appendWrappedRun(line, r.text, r.bold, r.italic);
                         lineW = w.width;
@@ -335,7 +343,7 @@ inline void wrapRichText(Canvas& c, const std::vector<RichParagraph>& paras,
                                 std::string cp = r.text.substr(p, len);
                                 p += len;
                                 float wcp = styleSizeWidth(c, cp, size, r.bold, r.italic);
-                                if (!chunk.empty() && cw + wcp > maxW) {
+                                if (!chunk.empty() && cw + wcp > lineMaxW) {
                                     appendWrappedRun(line, chunk, cbold, citalic);
                                     flushLine();
                                     chunk.clear();

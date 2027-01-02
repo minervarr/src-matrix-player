@@ -3158,10 +3158,15 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             albumDescRichLines_.clear();
             artistBioRichLines_.clear();
             creditSpans_.clear();
+            // APA 7 body text: left-aligned, double-spaced (2x font size),
+            // first line of each paragraph indented 0.5 in (3 em at 12 pt).
+            const float paraIndent = metrics_.text.secondary * 3.0f;
             rich_text::wrapRichText(canvas, albumDescRich_, colW,
-                                    metrics_.text.secondary, albumDescRichLines_);
+                                    metrics_.text.secondary, albumDescRichLines_,
+                                    paraIndent);
             rich_text::wrapRichText(canvas, artistBioRich_, colW,
-                                    metrics_.text.secondary, artistBioRichLines_);
+                                    metrics_.text.secondary, artistBioRichLines_,
+                                    paraIndent);
             // Peers share a size. The role is a caption reserved at the
             // right, measured at the size that line will draw, so a composer
             // and a lyricist are two lines of one act.
@@ -3319,14 +3324,15 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             ny += nameAdv;
         }
 
-        const float lineAdv = metrics_.text.secondary * 1.5f;
+        // APA 7 body text: double-spaced (line pitch = 2x the font size).
+        const float lineAdv = metrics_.text.secondary * 2.0f;
         const float titleAdv = titleArtistAdvance(metrics_.text.title);
         float yy = page.proseY - scroll;
         auto drawBody = [&](const std::vector<rich_text::RichWrappedLine>& lines) {
             for (const auto& ln : lines) {
-                if (ln.runs.empty()) { yy += lineAdv * 0.6f; continue; }
+                if (ln.runs.empty()) continue;
                 if (onScreen(yy, lineAdv))
-                    rich_text::drawRichTextLine(canvas, ln, page.columnX, yy,
+                    rich_text::drawRichTextLine(canvas, ln, page.columnX + ln.indent, yy,
                                                 metrics_.text.secondary,
                                                 toColor(CLR_TEXT_SECONDARY));
                 yy += lineAdv;
@@ -3560,18 +3566,35 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
     // the album needs one, sits outside this box; album_stage.hh centres
     // the larger group.
     const float groupCx = rowX + rowW * 0.5f;
-    const float durRight = rowX + rowW - metrics_.space(10.0f);
-    const float numColW = metrics_.space(49.0f), titleX = metrics_.space(75.0f);
+    const float rowPad = metrics_.space(SP_MD);
+    const float colGap = metrics_.space(SP_SM);
     const float markSize = metrics_.text.caption;
 
     trackListLeft_  = (int)rowX;
     trackListRight_ = (int)(rowX + rowW);
 
-    float durColW = textOf(canvas).textWidthStyled("88:88", metrics_.text.secondary, FontStyle::Math);
-    const float markX = durRight - durColW - metrics_.space(SP_SM) - markSize;
+    // APA 7 table-style alignment, without table chrome (no title, table
+    // number, notes or vertical rules): the leftmost column is the stub —
+    // the track title, flush left — and the remaining cells (track number,
+    // quality mark, duration) are centered in their columns.
+    const float durColW = textOf(canvas).textWidthStyled("88:88", metrics_.text.secondary,
+                                                         FontStyle::Math);
+    const float numColW = metrics_.space(49.0f);
+    const float markColW = metrics_.space(SP_XL);
+    const float durCellRight = rowX + rowW - rowPad;
+    const float durCellX = durCellRight - durColW;
+    const float durCellCx = durCellX + durColW * 0.5f;
+    const float qCellRight = durCellX - colGap;
+    const float qCellX = qCellRight - markColW;
+    const float qCellCx = qCellX + markColW * 0.5f;
+    const float numCellRight = qCellX - colGap;
+    const float numCellX = numCellRight - numColW;
+    const float numCellCx = numCellX + numColW * 0.5f;
+    const float titleCellX = colX + rowPad;
+    const float titleCellRight = (stage.showTrackNumber ? numCellX : qCellX) - colGap;
+    const float titleMaxW = std::max(1.0f, titleCellRight - titleCellX);
     const float discRuleL   = rowX + metrics_.space(SP_MD);
     const float discRuleR   = rowX + rowW - metrics_.space(SP_MD);
-    const float titleInset = stage.showTrackNumber ? titleX : metrics_.space(SP_MD);
 
     auto drawDiscSep = [&](int discNumber, float y) {
         char lbl[24];
@@ -3646,9 +3669,9 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         const float rowCenter = rowY + rowH * 0.5f;
         QualityColor tc = qualityColorFor(tr.sampleRate, false);
         if (tc.hasColor) {
-            LayoutRect markRc{ (int)markX,
+            LayoutRect markRc{ (int)(qCellCx - markSize * 0.5f),
                                (int)(rowCenter - markSize * 0.5f),
-                               (int)(markX + markSize),
+                               (int)(qCellCx + markSize * 0.5f),
                                (int)(rowCenter + markSize * 0.5f) };
             drawUiIconGlyph(canvas, markRc, UiIcon::Quality, toColor(tc.color));
         }
@@ -3657,14 +3680,13 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             int trackNum = tr.trackNumber > 0 ? tr.trackNumber : i + 1;
             std::string trackNumStr = std::to_string(trackNum);
             float trackNumW = textOf(canvas).textWidthStyled(trackNumStr, metrics_.text.body, FontStyle::Math);
-            textOf(canvas).textStyled(trackNumStr, colX + numColW - trackNumW,
+            textOf(canvas).textStyled(trackNumStr, numCellCx - trackNumW * 0.5f,
                             albumRowTextTop(rowCenter, metrics_.text.body, kAlbumRowMonoCapEm),
                             metrics_.text.body, toColor(isPlayingRow ? CLR_ACCENT : CLR_TEXT_SECONDARY), FontStyle::Math);
         }
-        float titleMaxW = markX - metrics_.space(SP_MD) - (colX + titleInset);
         FontStyle rowStyle = isPlayingRow ? FontStyle::Bold : FontStyle::Roman;
         drawNameWithModifier(canvas, tr.title,
-                             colX + titleInset,
+                             titleCellX,
                              albumRowTextTop(rowCenter, metrics_.text.body, kAlbumRowCapEm),
                              titleMaxW, metrics_.text.body,
                              isPlayingRow ? CLR_ACCENT : CLR_TEXT_PRIMARY, rowStyle);
@@ -3674,7 +3696,7 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             char durBuf[16];
             snprintf(durBuf, sizeof(durBuf), "%d:%02d", durMs / 60000, (durMs % 60000) / 1000);
             float durW = textOf(canvas).textWidthStyled(durBuf, metrics_.text.secondary, FontStyle::Math);
-            textOf(canvas).textStyled(durBuf, durRight - durW,
+            textOf(canvas).textStyled(durBuf, durCellCx - durW * 0.5f,
                             albumRowTextTop(rowCenter, metrics_.text.secondary, kAlbumRowMonoCapEm),
                             metrics_.text.secondary, toColor(CLR_TEXT_SECONDARY), FontStyle::Math);
         }
@@ -11184,8 +11206,9 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
             if (w > longestW) { longestW = w; longest = &ln.text; }
         }
         // Do not let a short lyric balloon to one huge line: cap so about
-        // five lines are visible around the current one.
-        float size = std::max(6.0f, std::min(box.h / (5.0f * 1.45f),
+        // five lines are visible around the current one (line pitch is 2x
+        // the font size, per the requested double spacing).
+        float size = std::max(6.0f, std::min(box.h / (5.0f * 2.0f),
                                             metrics_.text.header * 2.5f));
         if (longestW > 0.0f) {
             const float byWidth = probeSize * box.w / longestW;
@@ -11199,7 +11222,8 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
             if (w <= box.w || size <= 6.0f) break;
             size = std::max(6.0f, size * (box.w / w) * 0.99f);
         }
-        const float lineAdvance = size * 1.45f;
+        // Line spacing is double the font size.
+        const float lineAdvance = size * 2.0f;
         int active = activeLyricIndex(overlayLyrics_, seekPosMs_);
         if (active < 0) active = 0;   // intro: keep the first line centred
         const float centerTop = box.y + box.h * 0.5f - size * 0.5f;
