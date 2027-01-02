@@ -1,6 +1,8 @@
 #include "core/library.h"
 #include "core/credits.h"
 #include "core/variants.h"
+#include "core/streamer_manifest.h"
+#include "mp4_flac.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -92,8 +94,37 @@ std::string resolveArtPath(const std::string& folderPath) {
             if (fs::exists(candidate)) return candidate.u8string();
         }
     }
-    // Pass 2: pick the first image found (don't require exactly one)
+    // Pass 2: Streamer's versioned artwork convention
+    // (`vNNN_release-artwork.<ext>`): use the highest version, not whichever
+    // entry the directory happens to enumerate first.
     std::error_code ec;
+    std::string bestArtwork;
+    int bestVersion = -1;
+    for (auto& entry : fs::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file()) continue;
+        std::string ext = entry.path().extension().u8string();
+        lowerAscii(ext);
+        if (ext != ".jpg" && ext != ".jpeg" && ext != ".png") continue;
+        std::string stem = entry.path().stem().u8string();
+        lowerAscii(stem);
+        if (stem.find("release-artwork") != std::string::npos ||
+            stem.find("release_artwork") != std::string::npos) {
+            int ver = 0;
+            if (stem.size() > 1 && stem[0] == 'v') {
+                size_t i = 1;
+                while (i < stem.size() && asciiDigit((unsigned char)stem[i])) {
+                    ver = ver * 10 + (stem[i] - '0');
+                    i++;
+                }
+            }
+            if (ver > bestVersion) { bestVersion = ver; bestArtwork = entry.path().u8string(); }
+        }
+    }
+    if (!bestArtwork.empty()) return bestArtwork;
+
+    // Pass 3: pick the first image found (don't require exactly one)
+    ec.clear();
     for (auto& entry : fs::directory_iterator(dir, ec)) {
         if (ec) break;
         if (!entry.is_regular_file()) continue;
@@ -222,6 +253,69 @@ void applyMetaAlbumName(Album& album) {
     if (!metaAlbum.empty()) album.displayName = metaAlbum;
 }
 
+void applyStreamerReleaseManifest(const std::string& folderPath, Album& album) {
+    StreamerReleaseManifest m;
+    if (!loadStreamerReleaseManifest(folderPath, m) || !m.ok) return;
+    const fs::path dir = fs::u8path(folderPath);
+
+    if (!m.title.empty()) {
+        std::string title = m.title;
+        if (!m.version.empty() && title.find(m.version) == std::string::npos)
+            title += " (" + m.version + ")";
+        album.displayName = title;
+    }
+    if (!m.artist.empty()) album.artist = m.artist;
+
+    std::string rt = m.releaseType.empty() ? m.productType : m.releaseType;
+    lowerAscii(rt);
+    if (rt == "ep")                album.releaseType = Album::ReleaseType::Ep;
+    else if (rt == "single")       album.releaseType = Album::ReleaseType::Single;
+    else if (rt == "remix" || rt == "remixes") album.releaseType = Album::ReleaseType::Remix;
+    else if (rt == "compilation")  album.releaseType = Album::ReleaseType::Compilation;
+    else if (rt == "live")         album.releaseType = Album::ReleaseType::Live;
+    else if (rt == "album")        album.releaseType = classifyReleaseType(album.displayName, album.tracks);
+
+    if (!m.artworkFile.empty()) {
+        fs::path ap = dir / fs::u8path(m.artworkFile);
+        std::error_code ec;
+        if (fs::exists(ap, ec)) album.artPath = ap.u8string();
+    }
+
+    // Map manifest track metadata onto the scanned tracks by basename or id.
+    for (Track& t : album.tracks) {
+        if (t.album.empty()) t.album = album.displayName;
+        if (t.albumArtist.empty()) t.albumArtist = album.artist;
+        const std::string fileBase = fs::u8path(t.filePath).filename().u8string();
+        const StreamerTrackManifest* mt = nullptr;
+        for (const auto& tm : m.tracks) {
+            if (!tm.file.empty() && tm.file == fileBase) { mt = &tm; break; }
+        }
+        if (!mt) {
+            // Fall back to parsing `track<id>.<ext>` from the stem.
+            std::string stem = fs::u8path(t.filePath).stem().u8string();
+            if (stem.rfind("track", 0) == 0) {
+                int id = 0;
+                bool ok = stem.size() > 5;
+                for (size_t i = 5; i < stem.size(); i++) {
+                    if (!asciiDigit((unsigned char)stem[i])) { ok = false; break; }
+                    id = id * 10 + (stem[i] - '0');
+                }
+                if (ok) {
+                    for (const auto& tm : m.tracks)
+                        if (tm.id == id) { mt = &tm; break; }
+                }
+            }
+        }
+        if (!mt) continue;
+        if (!mt->title.empty()) t.title = mt->title;
+        if (mt->trackNumber > 0) t.trackNumber = mt->trackNumber;
+        if (mt->discNumber > 0) t.discNumber = mt->discNumber;
+        if (t.durationMs <= 0 && mt->durationSec > 0) t.durationMs = mt->durationSec * 1000;
+        if (t.artist.empty()) t.artist = album.artist;
+        if (t.albumArtist.empty()) t.albumArtist = album.artist;
+    }
+}
+
 // Shared tail of every scan flavor: fold the per-folder track lists into
 // sorted Album entries. Was duplicated inline across scanLibrary /
 // scanLibraryIncremental / scanLibraryParallel.
@@ -239,6 +333,7 @@ static std::vector<Album> buildAlbums(
         parseAlbumFolder(folder, rootPath, album);
         applyMetaAlbumName(album);   // see its comment: two callers, one rule
         album.releaseType = classifyReleaseType(album.displayName, album.tracks);
+        applyStreamerReleaseManifest(folder, album);
         computeAlbumQualityStats(album.tracks, album.avgSampleRate, album.hasDsd);
 
         // The listening identity is computed HERE — the one place every scan
@@ -801,11 +896,47 @@ static Track quickParseMP3(const std::string& path, int64_t size, int64_t mtime)
     return t;
 }
 
+static Track quickParseM4A(const std::string& path, int64_t size, int64_t mtime) {
+    Track t;
+    t.filePath = path;
+    t.title = fs::path(fs::u8path(path)).stem().u8string();
+    t.fileSize = size;
+    t.fileMtime = mtime;
+
+    Mp4FlacInfo info;
+    if (!parseMp4FlacFile(path, info)) return t;
+    t.sampleRate = info.sampleRate;
+    t.channels = info.channels;
+    t.bitDepth = info.bitsPerSample;
+    t.durationMs = (int)std::clamp<int64_t>(info.durationMs, 0, 24LL * 3600 * 1000);
+    if (!info.tags.title.empty()) t.title = info.tags.title;
+    t.artist = info.tags.artist;
+    t.albumArtist = info.tags.albumArtist;
+    t.album = info.tags.album;
+    t.genre = info.tags.genre;
+    t.year = info.tags.year;
+    t.trackNumber = info.tags.trackNumber;
+    t.discNumber = info.tags.discNumber;
+    return t;
+}
+
 void readAlbumCreditTags(const std::vector<Track>& tracks,
                          std::vector<std::string>& out) {
     for (const Track& t : tracks) {
         std::string ext = fs::u8path(t.filePath).extension().u8string();
         lowerAscii(ext);
+        if (ext == ".m4a") {
+            Mp4FlacInfo info;
+            if (!parseMp4FlacFile(t.filePath, info)) continue;
+            if (!info.tags.composer.empty()) {
+                std::string c = info.tags.composer;
+                for (char& ch : c) if (ch == '/') ch = ';';
+                out.push_back("COMPOSER=" + c);
+            }
+            if (!info.tags.copyright.empty())
+                out.push_back("COPYRIGHT=" + info.tags.copyright);
+            continue;
+        }
         if (ext != ".flac") continue;
 
         FLAC__Metadata_SimpleIterator* it = FLAC__metadata_simple_iterator_new();
@@ -857,12 +988,13 @@ void readAlbumCreditTags(const std::vector<Track>& tracks,
 // against a parser-derived one, never match, and re-parse the whole library on
 // every launch — a silent regression that looks like the cache simply not
 // working. One source, one value.
-enum class AudioKind { Flac, Wav, Mp3 };
+enum class AudioKind { Flac, Wav, Mp3, M4a };
 
 static bool audioKindForExt(const std::string& lowerExt, AudioKind& kind) {
     if (lowerExt == ".flac")      kind = AudioKind::Flac;
     else if (lowerExt == ".wav")  kind = AudioKind::Wav;
     else if (lowerExt == ".mp3")  kind = AudioKind::Mp3;
+    else if (lowerExt == ".m4a")  kind = AudioKind::M4a;
     else return false;
     return true;
 }
@@ -872,6 +1004,7 @@ static Track quickParse(AudioKind kind, const std::string& path, int64_t size,
     switch (kind) {
         case AudioKind::Flac: return quickParseFLAC(path, size, mtime);
         case AudioKind::Mp3:  return quickParseMP3(path, size, mtime);
+        case AudioKind::M4a:  return quickParseM4A(path, size, mtime);
         case AudioKind::Wav:  break;
     }
     return quickParseWAV(path, size, mtime);

@@ -22,6 +22,10 @@ add_library(matrix_core STATIC
     ${MATRIX_SRC_ROOT}/src/db_stats.cpp
     ${MATRIX_SRC_ROOT}/src/stats.cpp
     ${MATRIX_SRC_ROOT}/src/streamer_db.cpp
+    ${MATRIX_SRC_ROOT}/src/streamer_manifest.cpp
+    ${MATRIX_SRC_ROOT}/src/mp4_flac.cpp
+    ${MATRIX_SRC_ROOT}/src/m4a_flac_decoder.cpp
+    ${MATRIX_SRC_ROOT}/src/lyrics.cpp
     ${MATRIX_SRC_ROOT}/src/eq_manager.cpp
     ${MATRIX_SRC_ROOT}/src/eq_profiles.cpp
     ${MATRIX_SRC_ROOT}/src/decoder.cpp

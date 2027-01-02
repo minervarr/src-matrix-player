@@ -24,6 +24,7 @@
 // CMakeLists.txt): libFLAC is a submodule and libmpg123 is a download, so a
 // clone missing either still builds a player — it just won't open that format.
 #include "core/decoder.hpp"
+#include "m4a_flac_decoder.h"
 #if MATRIX_HAVE_FLAC
 #include "flac_decoder.h"
 #endif
@@ -160,8 +161,45 @@ bool Decoder::open(const std::string& path) {
         fflush(stdout);
         return false;
     }
+    unsigned char head[12] = {0};
+    int gotHead = peekMagic(fd, head, 12);
+    const bool looksMp4 = gotHead >= 8 &&
+        (eq4(head + 4, "ftyp") || eq4(head + 4, "moov") || eq4(head + 4, "styp"));
     unsigned char magic[4] = {0};
-    int got = peekMagic(fd, magic, 4);
+    int got = gotHead >= 4 ? 4 : gotHead;
+    if (got > 0) std::memcpy(magic, head, (size_t)got);
+
+    if (looksMp4) {
+        // FLAC-in-MP4 (.m4a from Qobuz/Streamer), demuxed in-house and decoded
+        // by the bundled libFLAC. The fd is not needed: the virtual stream
+        // reader uses a seekable ifstream, so close it before opening.
+        closeFd(fd);
+        auto m4a = std::make_unique<M4aFlacDecoder>();
+        if (!m4a->openPath(path)) {
+            printf("[Decoder][ERROR] M4A is not a FLAC-in-MP4 stream (or is damaged): '%s'\n",
+                   path.c_str());
+            fflush(stdout);
+            return false;
+        }
+        impl_->dec = std::move(m4a);
+        impl_->fmt = impl_->dec->format();
+        sampleRate_    = impl_->fmt.sampleRate;
+        channels_      = impl_->fmt.channels;
+        bitsPerSample_ = impl_->fmt.bitDepth;
+        codecName_     = "FLAC/M4A";
+        subslotBytes_  = impl_->fmt.subslotBytes;
+        isFloat_       = impl_->fmt.isFloat;
+        isDsd_         = impl_->fmt.isDsd;
+        int64_t ms = impl_->dec->durationMs();
+        totalFrames_ = (ms > 0 && sampleRate_ > 0) ? ms * sampleRate_ / 1000 : 0;
+        if (!impl_->fmt.valid()) {
+            printf("[Decoder][ERROR] M4A decoder reported an invalid format: '%s'\n", path.c_str());
+            fflush(stdout);
+            close();
+            return false;
+        }
+        return true;
+    }
 
     if (got == 4 && eq4(magic, "RIFF")) {
         // WAV: dr_wav owns its own file handle, so this fd has done its job.

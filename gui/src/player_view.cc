@@ -419,6 +419,7 @@ bool PlayerWindow::create(std::unique_ptr<Host> injectedHost) {
                 // used to run at all: it is guarded on tracks being present,
                 // and before the join above was fixed they never were.
                 applyMetaAlbumName(a);
+                applyStreamerReleaseManifest(folder, a);
             }
         }
         rebuildAlbumGroups();   // must precede rebuildGridIndices — it feeds it
@@ -1242,7 +1243,7 @@ static void drawNameWithModifier(Canvas& c, const std::string& name,
 
 namespace fsys = std::filesystem;
 
-static std::string readWholeFile(const fsys::path& p, size_t maxBytes = 64 * 1024) {
+static std::string readWholeFile(const fsys::path& p, size_t maxBytes = 512 * 1024) {
     std::ifstream f(p, std::ios::binary);
     if (!f) return {};
     std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -1250,12 +1251,15 @@ static std::string readWholeFile(const fsys::path& p, size_t maxBytes = 64 * 102
     return s;
 }
 
-// First text sidecar in `dir` whose (lowercased) name contains one of the
-// given needles — e.g. {"bio"} finds "Artist Bio.html". HTML-looking content
-// is flattened to plain text.
+// Highest-versioned text sidecar in `dir` whose (lowercased) name contains one
+// of the given needles — e.g. {"bio"} finds "v002_artist-bio.html". Streamer
+// never overwrites versioned assets, so the highest vNNN_ is the current one.
+// HTML-looking content is flattened to plain text.
 static std::string loadSidecarText(const fsys::path& dir,
                                    std::initializer_list<const char*> needles) {
     std::error_code ec;
+    fsys::path best;
+    int bestVersion = -1;
     for (auto& entry : fsys::directory_iterator(dir, ec)) {
         if (ec) break;
         if (!entry.is_regular_file()) continue;
@@ -1264,16 +1268,28 @@ static std::string loadSidecarText(const fsys::path& dir,
         if (ext != ".txt" && ext != ".html" && ext != ".htm" && ext != ".md") continue;
         auto stem = entry.path().stem().u8string();
         std::transform(stem.begin(), stem.end(), stem.begin(), ::tolower);
-        for (const char* n : needles) {
-            if (stem.find(n) == std::string::npos) continue;
-            std::string raw = readWholeFile(entry.path());
-            if (raw.empty()) return {};
-            bool looksHtml = (ext == ".html" || ext == ".htm" ||
-                              raw.find('<') != std::string::npos);
-            return looksHtml ? stripHtmlToPlain(raw) : raw;  // text_util.hh
+        bool match = false;
+        for (const char* n : needles)
+            if (stem.find(n) != std::string::npos) { match = true; break; }
+        if (!match) continue;
+        int ver = 0;
+        if (stem.size() > 1 && stem[0] == 'v') {
+            size_t i = 1;
+            while (i < stem.size() && stem[i] >= '0' && stem[i] <= '9') {
+                ver = ver * 10 + (stem[i] - '0');
+                i++;
+            }
         }
+        if (ver > bestVersion) { bestVersion = ver; best = entry.path(); }
     }
-    return {};
+    if (best.empty()) return {};
+    std::string raw = readWholeFile(best);
+    if (raw.empty()) return {};
+    auto ext = best.extension().u8string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    bool looksHtml = (ext == ".html" || ext == ".htm" ||
+                      raw.find('<') != std::string::npos);
+    return looksHtml ? stripHtmlToPlain(raw) : raw;  // text_util.hh
 }
 
 // "24/96" — compact badge for the track panel header, derived from real
@@ -4986,7 +5002,18 @@ void PlayerWindow::handleClick(int x, int y) {
     // a bar nobody can see. So it intercepts everything, which makes it the
     // one scene that behaves like a panel while it is up. It SWALLOWS the tap
     // and does nothing: closing is a double tap, handled in onLButtonDblClk.
-    if (!settingsOpen_ && overlay_ == ContentOverlay::AlbumArt) return;
+    if (!settingsOpen_ && overlay_ == ContentOverlay::AlbumArt) {
+        // One click cycles the fullscreen scene: artwork -> artwork + lyrics
+        // -> lyrics only -> artwork. A double click (onLButtonDblClk) leaves
+        // the scene entirely, as before.
+        switch (overlayMode_) {
+        case ArtOverlayMode::Artwork:       overlayMode_ = ArtOverlayMode::ArtworkLyrics; break;
+        case ArtOverlayMode::ArtworkLyrics: overlayMode_ = ArtOverlayMode::LyricsOnly; break;
+        case ArtOverlayMode::LyricsOnly:    overlayMode_ = ArtOverlayMode::Artwork; break;
+        }
+        invalidate();
+        return;
+    }
 
     // The suggestion dropdown is tested FIRST: it floats over the nav rows,
     // so without this a click meant for "1990s" would land on whichever
@@ -9937,8 +9964,23 @@ void PlayerWindow::openArtOverlay(const std::string& path) {
     if (path.empty()) return;
     overlayArtPath_ = path;
     overlay_        = ContentOverlay::AlbumArt;
+    overlayMode_    = ArtOverlayMode::Artwork;
+    loadOverlayLyrics();
     applyCursor();                  // hide the pointer now, not on the next move
     invalidate();
+}
+
+void PlayerWindow::loadOverlayLyrics() {
+    overlayLyrics_ = Lyrics{};
+    int album = displayAlbum_;
+    int track = displayTrack_;
+    if (album < 0 || track < 0) {
+        album = currentAlbum_;
+        track = currentTrack_;
+    }
+    if (album < 0 || album >= (int)albums_.size()) return;
+    if (track < 0 || track >= (int)albums_[album].tracks.size()) return;
+    loadLyricsForAudio(albums_[album].tracks[track].filePath, overlayLyrics_);
 }
 
 // A swipe, in any of the four axis-aligned directions, hands the picture to a
@@ -9989,6 +10031,7 @@ void PlayerWindow::onDragEnd(int dx, int dy) {
     // else a drag is already a scroll, and the host has been feeding it as
     // wheel deltas the whole way — this fires afterwards, on release.
     if (overlay_ != ContentOverlay::AlbumArt || settingsOpen_) return;
+    if (overlayMode_ != ArtOverlayMode::Artwork) return;
 
     // Threshold in AUTHORED units, so it means the same on a 27-inch monitor
     // and on a phone: the host's own slop only separates a tap from a drag,
@@ -10005,6 +10048,8 @@ void PlayerWindow::onDragEnd(int dx, int dy) {
 void PlayerWindow::closeOverlay() {
     if (overlay_ == ContentOverlay::None) return;
     overlay_ = ContentOverlay::None;
+    overlayMode_ = ArtOverlayMode::Artwork;
+    overlayLyrics_ = Lyrics{};
     // The texture is sized for the scene's box and is worth ~one decode to
     // rebuild, so it goes rather than lingering per closed scene.
     releaseOverlayArtTexture();
@@ -11078,54 +11123,135 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
 void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
     Rect a = toRect(area);
     // Black. Plain, opaque, the whole window — a picture on a wall, and the
-    // wall is not decorated. An attempt at "designing" the leftover (the same
-    // artwork enlarged behind, dimmed) was built and thrown away: whatever the
-    // dimming, it is a second image behind the first, and the sleeve stops
-    // being the only thing on screen. That is the entire point of this view.
-    //
-    // Safe as an ordinary vector rect ONLY because nothing else is drawn
-    // underneath — the art goes out on the FOREGROUND image layer, which
-    // composites above this (renderer.cc's record order). A BACKGROUND image
-    // would come out under it and be painted away.
+    // wall is not decorated. The art goes out on the FOREGROUND image layer,
+    // which composites above this vector rect.
     canvas.rect(a.x, a.y, a.w, a.h, toColor(RGB(0, 0, 0)));
 
-    // No padding at all: as large as the window can hold it. The picture is
-    // NOT cropped to the screen's shape — a sleeve is a square and cropping it
-    // to a phone would throw away most of the artwork, which is the opposite
-    // of what a fullscreen view is for. It fills one axis completely and the
-    // other keeps whatever the aspect ratio leaves over.
-    const int boxW = (int)std::max(1.0f, a.w);
-    const int boxH = (int)std::max(1.0f, a.h);
-    // Async, once per open: the scene is blank ("No artwork") until the full-res
-    // frame lands, then onArtDecoded invalidates and this draws the texture.
-    requestOverlayArtTexture(boxW, boxH);
+    // Text must stay inside the phone's cutout-safe rectangle; on desktop
+    // safeInsets() is zero and this is just the window.
+    const SafeInsets ins = host_ ? host_->safeInsets() : SafeInsets{};
+    const Rect safe{
+        a.x + (float)ins.left,
+        a.y + (float)ins.top,
+        std::max(1.0f, a.w - (float)ins.left - (float)ins.right),
+        std::max(1.0f, a.h - (float)ins.top - (float)ins.bottom)};
+    // Symmetric margin, proportional to the screen's short side (~3%).
+    const float margin = std::min(safe.w, safe.h) * 0.03f;
 
-    if (overlayArtTex_ != kInvalidTexture && overlayArtTexW_ > 0 && overlayArtTexH_ > 0) {
-        // Already resampled to fit, so scale is 1 and this is a straight blit.
-        // The min() is the one-frame safety net for a resize that has landed
-        // before the rebuilt texture has. Whole-pixel destination on both axes:
-        // at 1:1 a half-pixel offset puts every sample between two texels and
-        // bilinear hands back the average, undoing the CPU resample entirely.
-        float s = std::min(boxW / (float)overlayArtTexW_, boxH / (float)overlayArtTexH_);
-        float dw = std::floor(overlayArtTexW_ * s), dh = std::floor(overlayArtTexH_ * s);
-        float dx = std::floor(a.x + (a.w - dw) * 0.5f);
-        float dy = std::floor(a.y + (a.h - dh) * 0.5f);
+    auto drawArtwork = [&](const Rect& box) {
+        const int boxW = (int)std::max(1.0f, box.w);
+        const int boxH = (int)std::max(1.0f, box.h);
+        // Async, once per box size: the scene is blank ("No artwork") until
+        // the full-res frame lands, then onArtDecoded invalidates and this
+        // draws the texture.
+        requestOverlayArtTexture(boxW, boxH);
+        if (overlayArtTex_ != kInvalidTexture && overlayArtTexW_ > 0 && overlayArtTexH_ > 0) {
+            // Already resampled to fit; scale is 1 in the steady state. Whole
+            // pixel destination so the blit never lands between texels.
+            float s = std::min(box.w / (float)overlayArtTexW_,
+                               box.h / (float)overlayArtTexH_);
+            float dw = std::floor(overlayArtTexW_ * s), dh = std::floor(overlayArtTexH_ * s);
+            float dx = std::floor(box.x + (box.w - dw) * 0.5f);
+            float dy = std::floor(box.y + (box.h - dh) * 0.5f);
+            canvas.imageFg(overlayArtTex_, dx, dy, dw, dh);
+            rcOverlayImage_ = { (int)dx, (int)dy, (int)(dx + dw), (int)(dy + dh) };
+        } else {
+            textOf(canvas).textCentered("No artwork", box.x + box.w * 0.5f,
+                                        box.y + box.h * 0.5f,
+                                        metrics_.text.body, toColor(CLR_TEXT_DIM));
+            rcOverlayImage_ = {};
+        }
+    };
 
-        canvas.imageFg(overlayArtTex_, dx, dy, dw, dh);
-        rcOverlayImage_ = { (int)dx, (int)dy, (int)(dx + dw), (int)(dy + dh) };
-    } else {
-        textOf(canvas).textCentered("No artwork", a.x + a.w * 0.5f, a.y + a.h * 0.5f,
-                            metrics_.text.body, toColor(CLR_TEXT_DIM));
+    auto drawLyrics = [&](const Rect& box) {
         rcOverlayImage_ = {};
+        if (box.w <= 1.0f || box.h <= 1.0f) return;
+        if (overlayLyrics_.lines.empty()) {
+            textOf(canvas).textCentered("No lyrics", box.x + box.w * 0.5f,
+                                        box.y + box.h * 0.5f,
+                                        metrics_.text.body, toColor(CLR_TEXT_DIM));
+            return;
+        }
+        // Fit the longest line inside the whole lyrics box: the widest line
+        // decides one size for every line, so the column never overflows.
+        // Probe at the already-baked body role (no extra atlas bake at an
+        // arbitrary probe size), then refine at the chosen size.
+        const float probeSize = metrics_.text.body;
+        const std::string* longest = &overlayLyrics_.lines[0].text;
+        float longestW = 0.0f;
+        for (const auto& ln : overlayLyrics_.lines) {
+            const float w = textOf(canvas).textWidthStyled(ln.text, probeSize, FontStyle::Roman);
+            if (w > longestW) { longestW = w; longest = &ln.text; }
+        }
+        // Do not let a short lyric balloon to one huge line: cap so about
+        // five lines are visible around the current one.
+        float size = std::max(6.0f, std::min(box.h / (5.0f * 1.45f),
+                                            metrics_.text.header * 2.5f));
+        if (longestW > 0.0f) {
+            const float byWidth = probeSize * box.w / longestW;
+            if (byWidth < size) size = byWidth;
+        }
+        if (size < 6.0f) size = 6.0f;
+        // Quantized glyph advances can differ slightly by size; trim until the
+        // widest line really fits.
+        for (int pass = 0; pass < 4; pass++) {
+            float w = textOf(canvas).textWidthStyled(*longest, size, FontStyle::Roman);
+            if (w <= box.w || size <= 6.0f) break;
+            size = std::max(6.0f, size * (box.w / w) * 0.99f);
+        }
+        const float lineAdvance = size * 1.45f;
+        int active = activeLyricIndex(overlayLyrics_, seekPosMs_);
+        if (active < 0) active = 0;   // intro: keep the first line centred
+        const float centerTop = box.y + box.h * 0.5f - size * 0.5f;
+
+        const Canvas::ClipState saved = canvas.saveClip();
+        canvas.setClip(box.x, box.y, box.w, box.h);
+        for (int i = 0; i < (int)overlayLyrics_.lines.size(); i++) {
+            const float y = centerTop + (float)(i - active) * lineAdvance;
+            if (y + size < box.y || y > box.y + box.h) continue;
+            const std::string& line = overlayLyrics_.lines[(size_t)i].text;
+            const float tw = textOf(canvas).textWidthStyled(line, size, FontStyle::Roman);
+            const float x = box.x + (box.w - tw) * 0.5f;
+            const ColorRef clr = (i == active) ? CLR_TEXT_PRIMARY : CLR_TEXT_DIM;
+            textOf(canvas).textStyled(line, x, y, size, toColor(clr), FontStyle::Roman);
+        }
+        canvas.restoreClip(saved);
+    };
+
+    if (overlayMode_ == ArtOverlayMode::Artwork) {
+        // The original full-window view: no padding, fills one axis.
+        drawArtwork(a);
+        return;
+    }
+    if (overlayMode_ == ArtOverlayMode::LyricsOnly) {
+        const Rect box{ safe.x + margin, safe.y + margin,
+                        std::max(1.0f, safe.w - 2.0f * margin),
+                        std::max(1.0f, safe.h - 2.0f * margin) };
+        drawLyrics(box);
+        return;
     }
 
-    // Nothing else. No title, no artist, no button — see "Optional
-    // capabilities" in CLAUDE.md. The caption was never asked for, and the
-    // `Second screen` button broke rule 2 outright: it RESERVED SURFACE for a
-    // capability one of the three platforms does not have, which is two
-    // layouts to keep and a hole on the phone. Ejecting the art to a window of
-    // its own is a SWIPE now (see onDragEnd) — it costs no pixels, so where
-    // the capability is missing the screen is identical rather than different.
+    // Artwork + lyrics: split the safe area in half along the layout's axis.
+    if (curOrientation_ != UiOrientation::Vertical) {
+        const float halfW = safe.w * 0.5f;
+        const float innerW = std::max(1.0f, halfW - 2.0f * margin);
+        const float innerH = std::max(1.0f, safe.h - 2.0f * margin);
+        const Rect left{ safe.x + margin, safe.y + margin, innerW, innerH };
+        const Rect right{ safe.x + halfW + margin, safe.y + margin, innerW, innerH };
+        drawArtwork(left);
+        drawLyrics(right);
+    } else {
+        const float halfH = safe.h * 0.5f;
+        // Vertical: artwork spans the full width (no left/right margin); both
+        // halves keep the same top/bottom margin.
+        const Rect topArt{ safe.x, safe.y + margin,
+                           safe.w, std::max(1.0f, halfH - 2.0f * margin) };
+        const Rect bottomLyr{ safe.x + margin, safe.y + halfH + margin,
+                              std::max(1.0f, safe.w - 2.0f * margin),
+                              std::max(1.0f, halfH - 2.0f * margin) };
+        drawArtwork(topArt);
+        drawLyrics(bottomLyr);
+    }
 }
 
 // Flip the now-playing display (title/artist/art/total + track-row highlight) to
@@ -11161,6 +11287,8 @@ void PlayerWindow::applyTrackMetadata(int album, int track) {
     seekTotalMs_    = nt.durationMs > 0 ? nt.durationMs : 0;
     seekPosMs_      = 0;
     loadTransportArtTexture(albums_[album].artPath);
+    if (overlay_ == ContentOverlay::AlbumArt && !settingsOpen_)
+        loadOverlayLyrics();
     if (themePlaying_ && albums_[album].artPath != themeArtPath_) {
         setThemeAlbum(album);
         applyPlaybackTheme();
@@ -12535,6 +12663,39 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         if (!searchOpen_) return false;
         click(rcGrid_);                                 // a tap anywhere else
         return !searchOpen_;
+    }
+
+    if (state == "50-art-overlay" || state == "51-art-lyrics" ||
+        state == "52-art-lyrics-only") {
+        // Fullscreen artwork scene (and its two lyrics modes) on a real album
+        // with a cover. Prefer a track that has a lyrics sidecar so the split
+        // shots show real lines centred on the current timestamp.
+        int a = -1, t = -1;
+        for (size_t ai = 0; ai < albums_.size() && a < 0; ai++) {
+            if (albums_[ai].artPath.empty()) continue;
+            for (size_t ti = 0; ti < albums_[ai].tracks.size(); ti++) {
+                Lyrics probe;
+                if (loadLyricsForAudio(albums_[ai].tracks[ti].filePath, probe)) {
+                    a = (int)ai; t = (int)ti; break;
+                }
+            }
+        }
+        if (a < 0) {
+            for (size_t ai = 0; ai < albums_.size() && a < 0; ai++)
+                if (!albums_[ai].artPath.empty() && !albums_[ai].tracks.empty())
+                    { a = (int)ai; t = 0; }
+        }
+        if (a < 0 || t < 0) return false;
+        currentAlbum_ = displayAlbum_ = a;
+        currentTrack_ = displayTrack_ = t;
+        currentTitle_ = albums_[a].tracks[t].title;
+        currentArtist_ = albums_[a].tracks[t].artist;
+        seekTotalMs_ = albums_[a].tracks[t].durationMs;
+        seekPosMs_ = 60000;
+        openArtOverlay(albums_[a].artPath);
+        if (state == "51-art-lyrics") overlayMode_ = ArtOverlayMode::ArtworkLyrics;
+        if (state == "52-art-lyrics-only") overlayMode_ = ArtOverlayMode::LyricsOnly;
+        return overlay_ == ContentOverlay::AlbumArt;
     }
 
     return false;

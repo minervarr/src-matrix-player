@@ -17,6 +17,7 @@
 #include "core/decoder.h"
 #include "core/db.h"
 #include "core/streamer_db.h"
+#include "core/lyrics.h"
 #include "core/dsp/requantize.h"
 #include "art_view.hh"
 #include "audio_output.h"
@@ -1212,6 +1213,12 @@ private:
     // Space bar that stops it.
     enum class ContentOverlay { None, AlbumArt, SignalChain, EqSwitcher };
     ContentOverlay overlay_ = ContentOverlay::None;
+    // Fullscreen art scene modes, cycled by one click:
+    // Artwork (opening state) -> Artwork + Lyrics -> Lyrics only -> Artwork.
+    enum class ArtOverlayMode { Artwork, ArtworkLyrics, LyricsOnly };
+    ArtOverlayMode overlayMode_ = ArtOverlayMode::Artwork;
+    Lyrics overlayLyrics_;
+    void loadOverlayLyrics();
     // What the art scene is showing. Kept separately from displayAlbum_
     // because the two answer different questions: the scene follows the
     // MUSIC (transportArtTexPath_), and the album view follows the BROWSER.

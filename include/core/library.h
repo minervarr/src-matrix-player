@@ -141,6 +141,13 @@ void parseAlbumFolder(const std::string& folderPath,
 // and glaring on one whose folders are download ids.
 void applyMetaAlbumName(Album& album);
 
+// Applies a Streamer release.json manifest (layout v2: country/artist<id>/
+// release<id>/release.json) onto the folder-derived Album: display title,
+// artist, release type, highest-version artwork, and per-track title/number/
+// duration/album fields that the audio tags deliberately omit. No-op when the
+// folder has no release manifest.
+void applyStreamerReleaseManifest(const std::string& folderPath, Album& album);
+
 void purgeStaleFiles(std::vector<Album>& albums, int& removedCount);
 
 // Recursive directory-tree watcher with a ~500ms coalescing debounce.

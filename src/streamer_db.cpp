@@ -83,7 +83,7 @@ void StreamerDb::close() {
     }
 }
 
-static std::string readWholeFileSmall(const fs::path& p, size_t maxBytes = 64 * 1024) {
+static std::string readWholeFileSmall(const fs::path& p, size_t maxBytes = 512 * 1024) {
     std::ifstream f(p, std::ios::binary);
     if (!f) return {};
     std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -110,10 +110,19 @@ static std::string queryAssetRelPath(sqlite3* db, const char* kind, int artistId
 std::optional<StreamerArtistInfo> StreamerDb::artistInfoForAlbum(const std::string& albumName) const {
     if (!isOpen()) return std::nullopt;
 
-    const char* sql = "SELECT artist_id FROM albums WHERE id = ?;";
+    // `albumName` is Album::name, the release FOLDER leaf (release<album_id>
+    // in schema v3), while the catalog's primary key is the raw Qobuz id.
+    // Match either the id directly (older layouts) or the release directory
+    // leaf (v2/v3 layout: GB/artist219860/releaseu33hljagrjagq).
+    const char* sql =
+        "SELECT artist_id FROM albums "
+        "WHERE id = ? OR release_rel_dir = ? OR release_rel_dir LIKE '%/' || ? "
+        "LIMIT 1;";
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(impl_->db, sql, -1, &stmt, nullptr);
     sqlite3_bind_text(stmt, 1, albumName.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, albumName.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, albumName.c_str(), -1, SQLITE_TRANSIENT);
     bool found = false;
     int artistId = 0;
     bool hasArtist = false;
@@ -150,10 +159,13 @@ std::optional<StreamerAlbumInfo> StreamerDb::albumInfoForAlbum(const std::string
         "FROM albums al "
         "LEFT JOIN genres g ON g.id = al.genre_id "
         "LEFT JOIN labels l ON l.id = al.label_id "
-        "WHERE al.id = ?;";
+        "WHERE al.id = ? OR al.release_rel_dir = ? "
+        "   OR al.release_rel_dir LIKE '%/' || ? LIMIT 1;";
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(impl_->db, sql, -1, &stmt, nullptr);
     sqlite3_bind_text(stmt, 1, albumName.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, albumName.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 3, albumName.c_str(), -1, SQLITE_TRANSIENT);
 
     std::optional<StreamerAlbumInfo> out;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
