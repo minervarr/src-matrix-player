@@ -3584,7 +3584,10 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
     // number, notes or vertical rules): the leftmost column is the stub —
     // the track title, flush left — and the remaining cells (track number,
     // quality mark, duration) are centered in their columns.
-    const float durColW = textOf(canvas).textWidthStyled("88:88", metrics_.text.secondary,
+    // Track number, duration and quality use the same type role so the two
+    // numeric columns read at one size.
+    const float durSize = metrics_.text.body;
+    const float durColW = textOf(canvas).textWidthStyled("88:88", durSize,
                                                          FontStyle::Math);
     const float numColW = metrics_.space(49.0f);
     const float markColW = metrics_.space(SP_XL);
@@ -3702,10 +3705,10 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         if (durMs > 0) {
             char durBuf[16];
             snprintf(durBuf, sizeof(durBuf), "%d:%02d", durMs / 60000, (durMs % 60000) / 1000);
-            float durW = textOf(canvas).textWidthStyled(durBuf, metrics_.text.secondary, FontStyle::Math);
+            float durW = textOf(canvas).textWidthStyled(durBuf, durSize, FontStyle::Math);
             textOf(canvas).textStyled(durBuf, durCellCx - durW * 0.5f,
-                            albumRowTextTop(rowCenter, metrics_.text.secondary, kAlbumRowMonoCapEm),
-                            metrics_.text.secondary, toColor(CLR_TEXT_SECONDARY), FontStyle::Math);
+                            albumRowTextTop(rowCenter, durSize, kAlbumRowMonoCapEm),
+                            durSize, toColor(CLR_TEXT_SECONDARY), FontStyle::Math);
         }
 
         rowY += rowH;
@@ -4880,9 +4883,11 @@ CursorShape PlayerWindow::cursorForPoint(int x, int y) const {
         return CursorShape::Hand;
 
     // Artwork opens the fullscreen view; the artist photo does too.
-    if (transportArtTex_ != kInvalidTexture && ptInRect(rcTransportArt_, x, y))
+    if (!settingsOpen_ && transportArtTex_ != kInvalidTexture &&
+        ptInRect(rcTransportArt_, x, y))
         return CursorShape::Hand;
-    if (rcArtistImg_.right > rcArtistImg_.left && ptInRect(rcArtistImg_, x, y))
+    if (!settingsOpen_ && trackPanelOpen_ && albumWorld_ == AlbumWorld::Artist &&
+        rcArtistImg_.right > rcArtistImg_.left && ptInRect(rcArtistImg_, x, y))
         return CursorShape::Hand;
 
     // The prose column: not clickable, so NOT a hand — the text cursor says
@@ -5172,7 +5177,8 @@ void PlayerWindow::handleClick(int x, int y) {
     // ONLY clickable thing on that page, and it carries no hover treatment:
     // it reads as a printed page, and a background that lights up under the
     // cursor is the wrong vocabulary for it.
-    if (trackPanelOpen_ && albumWorld_ == AlbumWorld::Artist &&
+    if (!settingsOpen_ && overlay_ == ContentOverlay::None &&
+        trackPanelOpen_ && albumWorld_ == AlbumWorld::Artist &&
         !artistImgPath_.empty() &&
         rcArtistImg_.right > rcArtistImg_.left && ptInRect(rcArtistImg_, x, y)) {
         // The same scene the transport thumbnail opens.
@@ -5372,7 +5378,7 @@ void PlayerWindow::onLButtonDblClk(int x, int y) {
     }
 
     // Double-click on track panel: play that track
-    if (trackPanelOpen_ && ptInRect(rcTrackPanel_, x, y)) {
+    if (!settingsOpen_ && trackPanelOpen_ && ptInRect(rcTrackPanel_, x, y)) {
         int track = trackPanelHitTest(x, y);
         if (track >= 0) {
             // Leaving a playlist: picking a track by hand is exactly what
@@ -5706,6 +5712,16 @@ void PlayerWindow::enterSettings() {
     hoverSettingsItem_ = -1;
     hoverSettingsExit_ = false;
     navForwardValid_ = false;
+    // The album view is not drawn while Settings owns the content area; its
+    // last-frame interactive rects must not survive as click/cursor targets
+    // over the settings rows (the artist photo rect used to swallow clicks
+    // meant for themes when the artist page was scrolled to the photo).
+    rcArtistImg_ = {};
+    rcAlbumText_ = {};
+    rcVariantTiles_.clear();
+    trackRowTop_.clear();
+    hoverTrackIdx_ = -1;
+    hoverVariantIdx_ = -1;
     // Once, on the way in. A sub-menu does not stop the music again, and
     // leaving does not start it. The switcher-borrowed EQ panel never comes
     // through here, so that path keeps playing.
@@ -12713,6 +12729,24 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         if (!searchOpen_) return false;
         click(rcGrid_);                                 // a tap anywhere else
         return !searchOpen_;
+    }
+
+    if (state == "47-artist-settings-themes") {
+        // Regression: a stale artist-photo rect from the artist world must
+        // not swallow the Themes row click after Settings opens.
+        click(rcNavAlbum_);
+        if (gridIndices_.empty()) return false;
+        openAlbumView(gridIndices_[0]);
+        albumWorld_ = AlbumWorld::Artist;
+        artistScrollY_ = 0;
+        drawFrame();
+        rcArtistImg_ = rcGrid_;        // simulate the previous artist rect
+        click(rcNavSettings_);
+        drawFrame();
+        click(rcSettingsThemes_);
+        drawFrame();
+        return settingsOpen_ && activePanel_ == SettingsPanel::Themes &&
+               overlay_ == ContentOverlay::None;
     }
 
     if (state == "50-art-overlay" || state == "51-art-lyrics" ||
