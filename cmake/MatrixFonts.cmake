@@ -29,6 +29,12 @@
 # that cannot draw the script it was added for. The failure is quiet: the atlas
 # has no glyph, so the row renders BLANK rather than wrong, which is the hard
 # kind to notice. If you add a face, add it here in the same change.
+# CACHE INTERNAL, not a normal set(): on desktop matrix_player_runtime() is
+# defined here (inside the src_MatrixPlayer subdirectory) but called from the
+# platform repository's top-level CMakeLists.txt, which cannot see directory-
+# scoped variables from here. A normal set() made the list empty there and
+# copied assets/ into fonts/ instead of the faces. FORCE keeps the cache in
+# step when the list changes.
 set(MATRIX_SHIPPED_FONTS
     newcomputermodern/NewCM10-Regular.otf
     newcomputermodern/NewCM10-Bold.otf
@@ -39,7 +45,8 @@ set(MATRIX_SHIPPED_FONTS
     haranoaji/HaranoAjiMincho-Regular.otf
     haranoaji/HaranoAjiMincho-Bold.otf
     unfonts-core/UnBatang.ttf
-    unfonts-core/UnBatangBold.ttf)
+    unfonts-core/UnBatangBold.ttf
+    CACHE INTERNAL "faces copied beside the executable/APK" FORCE)
 
 # The icon face is NOT in the list above and NOT in assets/fonts. It looks like
 # a typeface but it is artwork: per-app glyphs in the Private Use Area, built
@@ -48,19 +55,32 @@ set(MATRIX_SHIPPED_FONTS
 # submodule without one app silently drawing another's icons. It sits in
 # assets/icons/ instead, and is copied to the same runtime path as before —
 # fonts/icons/matrix-icons.otf — so gui/src/ui_fonts.hh is unchanged.
-set(MATRIX_ICON_FACE icons/matrix-icons.otf)
+set(MATRIX_ICON_FACE icons/matrix-icons.otf
+    CACHE INTERNAL "icon face copied to fonts/icons/" FORCE)
 
 # Emit the copy commands for one target, into one directory. Both consumers go
 # through this, so the desktop and the APK cannot end up carrying different
-# sets. copy_if_different rather than copy: these are static inputs and the
-# POST_BUILD runs on every relink.
+# sets. copy_if_different rather than copy; the target always runs (not only
+# as a POST_BUILD), so an existing build tree whose fonts/ directory is empty
+# heals on the next `build` without waiting for the executable to relink.
 function(matrix_copy_shipped_fonts target repo_root dest)
+    set(_cmds)
     foreach(f ${MATRIX_SHIPPED_FONTS})
-        add_custom_command(TARGET ${target} POST_BUILD
+        if(NOT EXISTS "${repo_root}/assets/fonts/${f}")
+            message(FATAL_ERROR "matrix_copy_shipped_fonts: missing shipped face ${repo_root}/assets/fonts/${f} (is assets/fonts populated?)")
+        endif()
+        get_filename_component(_dir "${f}" DIRECTORY)
+        list(APPEND _cmds
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}/${_dir}"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${repo_root}/assets/fonts/${f} ${dest}/${f})
+                "${repo_root}/assets/fonts/${f}" "${dest}/${f}")
     endforeach()
-    add_custom_command(TARGET ${target} POST_BUILD
+    list(APPEND _cmds
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${dest}/icons"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${repo_root}/assets/${MATRIX_ICON_FACE} ${dest}/${MATRIX_ICON_FACE})
+            "${repo_root}/assets/${MATRIX_ICON_FACE}" "${dest}/${MATRIX_ICON_FACE}")
+    add_custom_target(copy_shipped_fonts_${target}
+        ${_cmds}
+        COMMENT "Copying shipped fonts for ${target}")
+    add_dependencies(${target} copy_shipped_fonts_${target})
 endfunction()
