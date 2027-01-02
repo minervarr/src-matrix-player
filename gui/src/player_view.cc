@@ -3170,31 +3170,15 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             rich_text::wrapRichText(canvas, artistBioRich_, colW,
                                     metrics_.text.secondary, artistBioRichLines_,
                                     paraIndent);
-            // Peers share a size. The role is a caption reserved at the
-            // right, measured at the size that line will draw, so a composer
-            // and a lyricist are two lines of one act.
-            auto roleCaption = [](const std::string& role) {
-                std::string o = role;
-                for (char& ch : o)
-                    if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
-                return o;
-            };
             const bool settingLeads = credits::settingIsTheWork(albumCredits_);
-            // APA 7: headings and body share one text size; hierarchy comes
-            // from weight/alignment, not point size. The role caption is an
-            // annotation, so it stays one step smaller and italic.
-            const float creditBodySz = metrics_.text.body;
-            const float roleSz = metrics_.text.secondary;
-            float roleCol = 0.0f;
-            for (const auto& c : albumCredits_) {
-                roleCol = std::max(roleCol, textOf(canvas).textWidthStyled(
-                    roleCaption(c.role), roleSz, FontStyle::Italic));
-            }
-            const float roleGap = metrics_.space(SP_SM);
-            float nameMax = colW - roleCol - roleGap;
-            const bool beside = nameMax >= metrics_.space(120.0f);
-            if (!beside) nameMax = std::max(1.0f, colW);
-
+            // Credits are short APA-style paragraphs: every role starts its
+            // own paragraph with the 0.5 in (3 em) first-line indent and a
+            // bold role label, names are separated by middle dots and the
+            // paragraph closes with a period so its end is unambiguous. The
+            // act heading above them is one size step up from the body so
+            // "Music" cannot be mistaken for the text below it.
+            const float creditBodySz = metrics_.text.secondary;
+            const float creditIndent = creditBodySz * 3.0f;
             credits::Act prevAct = credits::Act::Music;
             bool anyAct = false;
             for (const auto& c : albumCredits_) {
@@ -3210,35 +3194,29 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 std::string names;
                 for (const auto& person : c.people) {
                     if (person.empty()) continue;
-                    if (!names.empty()) names += ", ";
+                    if (!names.empty()) names += " \xC2\xB7 ";
                     names += person;
                 }
                 if (names.empty()) continue;
-                const FontStyle style = FontStyle::Roman;
-                std::vector<std::string> wrapped;
-                wrapText(canvas, names, nameMax, creditBodySz, style, wrapped);
-                if (wrapped.empty()) wrapped.push_back(names);
-                const std::string caption = roleCaption(c.role);
+                if (names.back() != '.') names += ".";
                 const bool lead = c.act == credits::Act::Setting && settingLeads;
-                bool rolePlaced = false;
-                for (auto& ln : wrapped) {
-                    if (ln.empty()) continue;
+                rich_text::RichParagraph para;
+                rich_text::appendRun(para, c.role + ": ", true, false);
+                rich_text::appendRun(para, names, false,
+                                     c.act == credits::Act::Issue);
+                std::vector<rich_text::RichParagraph> paras;
+                paras.push_back(std::move(para));
+                std::vector<rich_text::RichWrappedLine> wrapped;
+                rich_text::wrapRichText(canvas, paras, colW, creditBodySz,
+                                        wrapped, creditIndent);
+                for (size_t li = 0; li < wrapped.size(); li++) {
+                    if (wrapped[li].runs.empty()) continue;
                     CreditSpan row;
                     row.act = c.act;
                     row.lead = lead;
-                    row.line = std::move(ln);
-                    if (beside && !rolePlaced) {
-                        row.role = caption;
-                        rolePlaced = true;
-                    }
+                    row.roleFirst = (li == 0);
+                    row.wrapped = std::move(wrapped[li]);
                     creditSpans_.push_back(std::move(row));
-                }
-                if (!beside) {
-                    CreditSpan cap;
-                    cap.roleLine = true;
-                    cap.act = c.act;
-                    cap.line = caption;
-                    creditSpans_.push_back(std::move(cap));
                 }
             }
             albumTextWrapW_ = colW;
@@ -3379,46 +3357,46 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             yy += metrics_.space(SP_XL);
             drawHeading("Credits");
             yy += metrics_.space(SP_SM);
-            // APA 7 body text: double-spaced (line pitch = 2x the font size).
-            // Act headings are Level 2 (flush left bold) and content is regular
-            // body size; the hierarchy is weight + spacing, not font size.
-            const float creditBody = metrics_.text.body;
-            const float creditRole = metrics_.text.secondary;
+            // APA-style credit paragraphs: double-spaced body (line pitch =
+            // 2x the font size), first-line indent, bold role label, middle
+            // dots between names and a closing period. Act headings are one
+            // size step above the body so the hierarchy is visible.
+            const float creditBody = metrics_.text.secondary;
+            const float creditAct = metrics_.text.body;
             const float creditAdv = creditBody * 2.0f;
-            bool sawAct = false;
+            const float actAdv = titleArtistAdvance(creditAct);
+            bool firstAct = true;
+            bool firstRole = true;
             for (const CreditSpan& span : creditSpans_) {
                 if (span.heading) {
-                    if (sawAct) yy += metrics_.space(SP_LG);
-                    sawAct = true;
-                    if (onScreen(yy, creditAdv))
+                    if (!firstAct) yy += metrics_.space(SP_LG);
+                    firstAct = false;
+                    firstRole = true;
+                    if (onScreen(yy, actAdv))
                         textOf(canvas).textStyled(span.line, page.columnX, yy,
-                                          creditBody,
+                                          creditAct,
                                           toColor(CLR_TEXT_PRIMARY), FontStyle::Bold);
-                    yy += creditAdv;
+                    yy += actAdv + metrics_.space(SP_XS);
                     continue;
                 }
-                if (span.roleLine) {
-                    if (onScreen(yy, creditAdv))
-                        textOf(canvas).textStyled(span.line, page.columnX,
-                                          yy + (creditBody - creditRole), creditRole,
-                                          toColor(CLR_TEXT_DIM), FontStyle::Italic);
-                    yy += creditAdv;
-                    continue;
+                if (span.roleFirst) {
+                    if (!firstRole) yy += metrics_.space(SP_SM);
+                    firstRole = false;
                 }
-                if (onScreen(yy, creditAdv) && !span.line.empty()) {
-                    textOf(canvas).textStyled(span.line, page.columnX, yy, creditBody,
-                                      toColor(CLR_TEXT_PRIMARY),
-                                      span.act == credits::Act::Issue
-                                          ? FontStyle::Italic : FontStyle::Roman);
-                    if (!span.role.empty()) {
-                        const float rw = textOf(canvas).textWidthStyled(
-                            span.role, creditRole, FontStyle::Italic);
-                        float rx = page.columnX + page.columnW - rw;
-                        if (rx < page.columnX) rx = page.columnX;
-                        // Align the smaller caption's baseline with the body line.
-                        textOf(canvas).textStyled(span.role, rx,
-                                          yy + (creditBody - creditRole), creditRole,
-                                          toColor(CLR_TEXT_DIM), FontStyle::Italic);
+                if (onScreen(yy, creditAdv) && !span.wrapped.runs.empty()) {
+                    float px = page.columnX + span.wrapped.indent;
+                    const ColorRef nameColor = span.lead ? CLR_TEXT_PRIMARY
+                                                         : CLR_TEXT_SECONDARY;
+                    for (const rich_text::RichRun& run : span.wrapped.runs) {
+                        if (run.text.empty()) continue;
+                        const FontStyle st = run.bold ? FontStyle::Bold
+                                          : (run.italic ? FontStyle::Italic
+                                                        : FontStyle::Roman);
+                        const ColorRef clr = run.bold ? CLR_TEXT_PRIMARY
+                                                      : nameColor;
+                        textOf(canvas).textStyled(run.text, px, yy, creditBody,
+                                          toColor(clr), st);
+                        px += textOf(canvas).textWidthStyled(run.text, creditBody, st);
                     }
                 }
                 yy += creditAdv;
@@ -11214,6 +11192,13 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
     // wall is not decorated. The art goes out on the FOREGROUND image layer,
     // which composites above this vector rect.
     canvas.rect(a.x, a.y, a.w, a.h, toColor(RGB(0, 0, 0)));
+    // The overlay's wall is fixed black whatever the app theme is. Never use
+    // the theme's text tokens here: a light dynamic cover palette has a dark
+    // CLR_TEXT_PRIMARY (readable on its light page), which would draw the
+    // active lyric black-on-black. These fixed overlay inks keep the active
+    // line bright and the surrounding lines visibly dim on this black wall.
+    const ColorRef overlayActive = RGB(242, 242, 242);
+    const ColorRef overlayDim = RGB(128, 128, 128);
 
     // Text must stay inside the phone's cutout-safe rectangle; on desktop
     // safeInsets() is zero and this is just the window.
@@ -11246,7 +11231,7 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
         } else {
             textOf(canvas).textCentered("No artwork", box.x + box.w * 0.5f,
                                         box.y + box.h * 0.5f,
-                                        metrics_.text.body, toColor(CLR_TEXT_DIM));
+                                        metrics_.text.body, toColor(overlayDim));
             rcOverlayImage_ = {};
         }
     };
@@ -11257,7 +11242,7 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
         if (overlayLyrics_.lines.empty()) {
             textOf(canvas).textCentered("No lyrics", box.x + box.w * 0.5f,
                                         box.y + box.h * 0.5f,
-                                        metrics_.text.body, toColor(CLR_TEXT_DIM));
+                                        metrics_.text.body, toColor(overlayDim));
             return;
         }
         // Fit the longest line inside the whole lyrics box: the widest line
@@ -11302,7 +11287,7 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
             const std::string& line = overlayLyrics_.lines[(size_t)i].text;
             const float tw = textOf(canvas).textWidthStyled(line, size, FontStyle::Bold);
             const float x = box.x + (box.w - tw) * 0.5f;
-            const ColorRef clr = (i == active) ? CLR_TEXT_PRIMARY : CLR_TEXT_DIM;
+            const ColorRef clr = (i == active) ? overlayActive : overlayDim;
             textOf(canvas).textStyled(line, x, y, size, toColor(clr), FontStyle::Bold);
         }
         canvas.restoreClip(saved);
@@ -12544,7 +12529,7 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         return false;
     }
 
-    if (state == "23-album-credits") {
+    if (state == "23-album-credits" || state == "24-album-credits-release") {
         click(rcNavAlbum_);
         int target = -1;
         for (int idx : gridIndices_) {
@@ -12565,7 +12550,8 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         artistRowScroll_ = {};
         drawFrame();
         const int panelH = rcTrackPanel_.bottom - rcTrackPanel_.top;
-        artistScrollY_ = std::max(0, artistWorldContentH_ - panelH - 1900);
+        artistScrollY_ = std::max(0, artistWorldContentH_ - panelH -
+                                    (state == "23-album-credits" ? 1900 : 0));
         invalidate();
         return true;
     }
@@ -12816,7 +12802,7 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
     }
 
     if (state == "50-art-overlay" || state == "51-art-lyrics" ||
-        state == "52-art-lyrics-only") {
+        state == "52-art-lyrics-only" || state == "53-art-lyrics-paper") {
         // Fullscreen artwork scene (and its two lyrics modes) on a real album
         // with a cover. Prefer a track that has a lyrics sidecar so the split
         // shots show real lines centred on the current timestamp.
@@ -12843,8 +12829,14 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         seekTotalMs_ = albums_[a].tracks[t].durationMs;
         seekPosMs_ = 60000;
         openArtOverlay(albums_[a].artPath);
-        if (state == "51-art-lyrics") overlayMode_ = ArtOverlayMode::ArtworkLyrics;
+        if (state == "51-art-lyrics" || state == "53-art-lyrics-paper")
+            overlayMode_ = ArtOverlayMode::ArtworkLyrics;
         if (state == "52-art-lyrics-only") overlayMode_ = ArtOverlayMode::LyricsOnly;
+        if (state == "53-art-lyrics-paper") {
+            captureRestoreTheme_ = db_.loadSetting("ui_theme");
+            applyTheme("paper");
+            captureThemeArmed_ = true;
+        }
         return overlay_ == ContentOverlay::AlbumArt;
     }
 

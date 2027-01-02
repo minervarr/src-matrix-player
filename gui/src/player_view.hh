@@ -1142,17 +1142,18 @@ private:
     std::vector<rich_text::RichWrappedLine>  artistBioRichLines_;
     // People named on this release, grouped by the kind of work they did.
     // creditSpans_ is the wrapped draw cache, rebuilt with the bio lines.
-    // A heading names an act. A line is one role's names; `role` is the
-    // caption drawn on that line's right. A roleLine is that caption dropped
-    // under the names when the column cannot hold both.
+    // A heading names an act. A role paragraph starts with a bold role label
+    // and its names separated by middle dots, ending in a period; every
+    // wrapped line keeps the APA first-line indent on its first line and
+    // flushes the continuations.
     std::vector<credits::CreditLine> albumCredits_;
     struct CreditSpan {
         bool heading = false;
-        bool roleLine = false;
+        bool roleFirst = false;        // first line of a role paragraph
         bool lead = false;             // arrangement drawn at the music weight
         credits::Act act = credits::Act::Music;
-        std::string line;
-        std::string role;
+        std::string line;              // heading text
+        rich_text::RichWrappedLine wrapped;
     };
     std::vector<CreditSpan> creditSpans_;
     float                    albumTextWrapW_ = -1.0f;
