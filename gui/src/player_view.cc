@@ -4040,12 +4040,10 @@ void PlayerWindow::scrollAlbumView(int delta) {
                 }
                 return;
             }
-            const int pageRows = std::max(1, viewH / pitch);
-            const float perUnit = (float)pageRows * (float)pitch / 120.0f;
-            if (!grid::scrollPages(artistRowScroll_, -(float)delta * perUnit,
-                                   pitch, pageRows, maxRow))
-                return;
-            artistScrollY_ = artistRowScroll_.row * pitch;
+            const int before = artistScrollY_;
+            scrollDiscrete(artistRowScroll_, artistScrollY_, delta, pitch,
+                           artistWorldContentH_, viewH);
+            if (artistScrollY_ == before) return;
             if (artistScrollY_ <= 0) {
                 // Landed on the portrait from the text. This notch arms the
                 // tail; it does not itself leave. The arrow may show now.
@@ -4057,7 +4055,6 @@ void PlayerWindow::scrollAlbumView(int delta) {
                 albumPagerArmed_ = false;
                 albumPager_ = {};
             }
-            invalidate();
             return;
         }
         // Touch tracks the finger and snaps a row at a time. Shifted

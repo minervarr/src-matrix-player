@@ -59,10 +59,6 @@ Shape computeShape(int usableW, int usableH, int tilePitch, int artMargin,
 // that a finger resting on the glass cannot flicker between two rows.
 inline constexpr float kRowSnapThreshold = 0.2f;
 
-// The same rule for a page step: a page turns after 0.2 of a page's travel
-// and then once per whole page.
-inline constexpr float kPageSnapThreshold = 0.2f;
-
 // The row-snapped scroll's whole state. `free` is the input's continuous
 // position in pixels, `row` is the top row on screen, `dir` the direction of
 // the last movement (+1 toward the end, -1 toward the start, 0 at rest).
@@ -92,9 +88,9 @@ bool scrollRows(RowScroll& s, float dpx, int pitch, int maxRow);
 // Move by `dpx` page-travel pixels (positive = toward the end). One page is
 // `pageRows` whole rows of `pitch` px; a page turn lands on a page stop:
 // 0, pageRows, 2*pageRows, ..., clamped to maxRow. Returns true when the top
-// row changed. The same 0.2 travel threshold and reversal re-anchor as
-// scrollRows, applied to a page instead of one row. This is the desktop
-// wheel's step (a standard 120-unit detent is exactly one page).
+// row changed. This is the desktop wheel's step (a standard 120-unit detent is
+// exactly one page). It is the same 0.2 snap rule as scrollRows, applied to
+// page indices, and delegates to it so there is only one implementation.
 bool scrollPages(RowScroll& s, float dpx, int pitch, int pageRows, int maxRow);
 
 // One release, as the grid orders it. `year` 0 means the file named no year.
