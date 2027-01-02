@@ -1536,7 +1536,9 @@ private:
     // is what keeps a quick A→B album switch from painting A's artist under B.
     std::string artistImgRequestPath_;
     std::string artistImgCachePath_;
-    int         artistImgCachePx_ = 0;   // edge of the texture above; 0 if none
+    int         artistImgCachePx_ = 0;   // max edge of the texture above; 0 if none
+    int         artistImgCacheW_ = 0;    // actual decoded texture size (aspect)
+    int         artistImgCacheH_ = 0;
 
     // The fullscreen art SCENE decodes asynchronously for the same reason the
     // album-view artist does: the source is often a multi-megabyte JPEG, and

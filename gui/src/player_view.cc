@@ -2720,7 +2720,9 @@ void PlayerWindow::onArtDecoded() {
                 artistImgTex_ = renderer_->create_texture(r.rgba.data(), (uint32_t)r.w,
                                                           (uint32_t)r.h, /*mips=*/false);
             artistImgCachePath_ = r.path;
-            artistImgCachePx_ = r.rgba.empty() ? 0 : r.w;
+            artistImgCachePx_ = r.rgba.empty() ? 0 : std::max(r.w, r.h);
+            artistImgCacheW_ = r.rgba.empty() ? 0 : r.w;
+            artistImgCacheH_ = r.rgba.empty() ? 0 : r.h;
             anyNew = true;
             continue;
         }
@@ -3263,6 +3265,10 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         if (showImage && artistImgTex_ != kInvalidTexture
             && (int)hero > artistImgCachePx_ + 2)
             requestArtistImage(artistImgPath_, (int)hero);
+        const bool imageResolved = showImage && artistImgTex_ != kInvalidTexture &&
+            artistImgCachePath_ == artistImgPath_ && artistImgCacheH_ > 0;
+        const float imageAspect = imageResolved
+            ? (float)artistImgCacheW_ / (float)artistImgCacheH_ : 1.0f;
         ArtistPageInput ap;
         ap.panelX = tp.x;
         ap.panelY = tp.y;
@@ -3272,6 +3278,7 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         ap.heroGap = metrics_.space(SP_MD);
         ap.afterHero = metrics_.space(SP_XL);
         ap.imageSize = showImage ? hero : 0.0f;
+        ap.imageAspect = imageAspect;
         ap.nameH = nameH;
         ap.columnW = colW;
         const ArtistPage page = layoutArtistPage(ap);
@@ -3301,17 +3308,17 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         if (showImage) {
             const float imgTop = page.imageY - scroll;
             const float top = std::max(imgTop, tp.y);
-            const float bottom = std::min(imgTop + page.imageSize, tp.y + tp.h);
+            const float bottom = std::min(imgTop + page.imageH, tp.y + tp.h);
             if (bottom > top) {
                 rcArtistImg_ = LayoutRect{ (int)page.imageX, (int)top,
-                                           (int)(page.imageX + page.imageSize), (int)bottom };
+                                           (int)(page.imageX + page.imageW), (int)bottom };
                 if (artistImgTex_ != kInvalidTexture) {
-                    const float v0 = (top - imgTop) / page.imageSize;
-                    const float v1 = (bottom - imgTop) / page.imageSize;
-                    canvas.imageFg(artistImgTex_, page.imageX, top, page.imageSize,
+                    const float v0 = (top - imgTop) / std::max(1.0f, page.imageH);
+                    const float v1 = (bottom - imgTop) / std::max(1.0f, page.imageH);
+                    canvas.imageFg(artistImgTex_, page.imageX, top, page.imageW,
                                    bottom - top, 0.0f, v0, 1.0f, v1);
                 } else {
-                    canvas.rect(page.imageX, top, page.imageSize, bottom - top,
+                    canvas.rect(page.imageX, top, page.imageW, bottom - top,
                                 toColor(CLR_TILE_PLACEHOLDER));
                 }
             }
@@ -4062,11 +4069,10 @@ std::string PlayerWindow::artistImagePathFor(int albumIdx) const {
     return resolveArtPath(artistDir.u8string());
 }
 
-// The size the album-view artist photo is decoded to AND drawn at (one value,
-// kept in sync by both callers). It is what made the photo not look washed out:
-// decode at the size it is actually drawn, and WITHOUT mips — art_texture.hh
-// spells out the trap (a ratio under 1:1 pulls in a blurrier mip level and a
-// fixed 256 was too small for a 4x display; space() scales with resolution).
+// The max side of the album-view artist photo's contain-fit box (decoded
+// with ImageFit::kContain so the real aspect ratio is preserved), and WITHOUT
+// mips — art_texture.hh spells out the trap (a ratio under 1:1 pulls in a
+// blurrier mip level and a fixed 256 was too small for a 4x display).
 int PlayerWindow::artistImageTargetSize() const {
     // One and a half times the sleeve this panel would draw, and never
     // wider than the padded content. Draw may still shrink it to leave
@@ -4119,8 +4125,10 @@ void PlayerWindow::requestArtistImage(const std::string& path, int targetSize) {
     if (artDecodePending_.count(kArtistArtKey)) return;
     {
         std::lock_guard<std::mutex> lk(artDecodeMu_);
+        // kContain: keep the photo's aspect ratio inside the square budget;
+        // the result is the exact drawn size (never stretched to a square).
         artDecodeQueue_.push_back({kArtistArtKey, path, targetSize, targetSize,
-                                   ImageFit::kPerAxis, artCacheGen_.load()});
+                                   ImageFit::kContain, artCacheGen_.load()});
     }
     artDecodePending_.emplace(kArtistArtKey, 1);
     artDecodeCv_.notify_one();
@@ -4184,6 +4192,8 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
     artistImgRequestPath_.clear();
     artistImgCachePath_.clear();
     artistImgCachePx_ = 0;
+    artistImgCacheW_ = 0;
+    artistImgCacheH_ = 0;
     artistImgPath_.clear();
     rcArtistImg_ = {};
     // The strip belongs to the album being left; clearing the hover too keeps
@@ -11202,7 +11212,7 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
         const std::string* longest = &overlayLyrics_.lines[0].text;
         float longestW = 0.0f;
         for (const auto& ln : overlayLyrics_.lines) {
-            const float w = textOf(canvas).textWidthStyled(ln.text, probeSize, FontStyle::Roman);
+            const float w = textOf(canvas).textWidthStyled(ln.text, probeSize, FontStyle::Bold);
             if (w > longestW) { longestW = w; longest = &ln.text; }
         }
         // Do not let a short lyric balloon to one huge line: cap so about
@@ -11218,7 +11228,7 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
         // Quantized glyph advances can differ slightly by size; trim until the
         // widest line really fits.
         for (int pass = 0; pass < 4; pass++) {
-            float w = textOf(canvas).textWidthStyled(*longest, size, FontStyle::Roman);
+            float w = textOf(canvas).textWidthStyled(*longest, size, FontStyle::Bold);
             if (w <= box.w || size <= 6.0f) break;
             size = std::max(6.0f, size * (box.w / w) * 0.99f);
         }
@@ -11234,10 +11244,10 @@ void PlayerWindow::drawArtOverlay(Canvas& canvas, const LayoutRect& area) {
             const float y = centerTop + (float)(i - active) * lineAdvance;
             if (y + size < box.y || y > box.y + box.h) continue;
             const std::string& line = overlayLyrics_.lines[(size_t)i].text;
-            const float tw = textOf(canvas).textWidthStyled(line, size, FontStyle::Roman);
+            const float tw = textOf(canvas).textWidthStyled(line, size, FontStyle::Bold);
             const float x = box.x + (box.w - tw) * 0.5f;
             const ColorRef clr = (i == active) ? CLR_TEXT_PRIMARY : CLR_TEXT_DIM;
-            textOf(canvas).textStyled(line, x, y, size, toColor(clr), FontStyle::Roman);
+            textOf(canvas).textStyled(line, x, y, size, toColor(clr), FontStyle::Bold);
         }
         canvas.restoreClip(saved);
     };
@@ -12201,6 +12211,8 @@ void PlayerWindow::destroyRendererForSurfaceLoss() {
     transportArtTexPath_.clear();
     artistImgCachePath_.clear();
     artistImgCachePx_ = 0;
+    artistImgCacheW_ = 0;
+    artistImgCacheH_ = 0;
     // Same rule, same trap: releaseOverlayArtTexture() clears handle AND key.
     // overlayArtPath_ is deliberately NOT cleared — that is CPU-side state
     // (which picture the scene is showing) and it must survive, so returning

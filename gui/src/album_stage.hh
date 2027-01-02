@@ -721,14 +721,16 @@ struct ArtistPageInput {
     float pad = 0;
     float heroGap = 0;
     float afterHero = 0;
-    float imageSize = 0;
+    float imageSize = 0;          // max side of the contain-fit box
+    float imageAspect = 1.0f;     // width / height of the photo (1 = square placeholder)
     float nameH = 0;
     float columnW = 0;
 };
 
 struct ArtistPage {
     float arrowCx = 0, arrowCy = 0;
-    float imageX = 0, imageY = 0, imageSize = 0;
+    float imageX = 0, imageY = 0, imageSize = 0;   // imageSize = box max side
+    float imageW = 0, imageH = 0;                  // actual drawn size (aspect preserved)
     float nameX = 0, nameY = 0, nameW = 0;
     float columnX = 0, columnW = 0;
     float proseY = 0;
@@ -753,17 +755,25 @@ inline ArtistPage layoutArtistPage(const ArtistPageInput& in) {
 
     p.imageSize = std::max(0.0f, in.imageSize);
     if (innerW > 0.0f && p.imageSize > innerW) p.imageSize = innerW;
-    p.imageX = mid - p.imageSize * 0.5f;
+    // Preserve the photo's aspect ratio: imageSize is the contain-fit box's
+    // max side; the other side follows the photo. A square placeholder (1:1)
+    // is used until the decode lands.
+    const float aspect = in.imageAspect > 0.0001f ? in.imageAspect : 1.0f;
+    p.imageW = p.imageSize;
+    p.imageH = p.imageSize;
+    if (aspect >= 1.0f) p.imageH = p.imageSize / aspect;
+    else                p.imageW = p.imageSize * aspect;
+    p.imageX = mid - p.imageW * 0.5f;
 
     const bool hasImage = p.imageSize > 0.5f;
     if (hasImage) {
-        p.imageY = canvasMid - p.imageSize * 0.5f;
+        p.imageY = canvasMid - p.imageH * 0.5f;
         // The portrait's centre stays on the canvas centre, or higher if a
         // later edit would have pushed it down, and it is never lower.
         // That is admiration for the artist — the regard kept for the
         // person who made the music — not the ordinary respect owed to
         // every human being.
-        const float centre = p.imageY + p.imageSize * 0.5f;
+        const float centre = p.imageY + p.imageH * 0.5f;
         if (centre > canvasMid) p.imageY -= centre - canvasMid;
     } else {
         p.imageY = innerT;
@@ -776,7 +786,7 @@ inline ArtistPage layoutArtistPage(const ArtistPageInput& in) {
     p.arrowCy = innerT + (above > 1.0f ? above * 0.5f : 0.0f);
 
     const bool hasName = in.nameH > 0.5f;
-    float y = hasImage ? p.imageY + p.imageSize : innerT;
+    float y = hasImage ? p.imageY + p.imageH : innerT;
     if (hasName) {
         if (hasImage) y += std::max(0.0f, in.heroGap);
         p.nameW = p.columnW;
