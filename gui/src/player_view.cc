@@ -40,6 +40,7 @@
 #include "theme_layout.hh"
 #include "album_disc.hh"   // one disc page's height and its end scroll
 #include "album_stage.hh"  // sleeve, track list and ruler as one group
+#include "apa_style.hh"
 #include "core/streamer_manifest.h"
 
 static int pickOutputRate(int inRate, const std::vector<int>& supported) {
@@ -3205,15 +3206,12 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             albumDescRichLines_.clear();
             artistBioRichLines_.clear();
             creditSpans_.clear();
-            // APA 7 body text: left-aligned, double-spaced (2x font size),
-            // first line of each paragraph indented 0.5 in (3 em at 12 pt).
-            const float paraIndent = metrics_.text.secondary * 3.0f;
-            rich_text::wrapRichText(canvas, albumDescRich_, colW,
-                                    metrics_.text.secondary, albumDescRichLines_,
-                                    paraIndent);
-            rich_text::wrapRichText(canvas, artistBioRich_, colW,
-                                    metrics_.text.secondary, artistBioRichLines_,
-                                    paraIndent);
+            // One APA style ladder for every document page (see apa_style.hh).
+            const apa::Style apaStyle(metrics_);
+            apa::wrapParagraphs(canvas, apaStyle, albumDescRich_, colW,
+                                albumDescRichLines_);
+            apa::wrapParagraphs(canvas, apaStyle, artistBioRich_, colW,
+                                artistBioRichLines_);
             const bool settingLeads = credits::settingIsTheWork(albumCredits_);
             // Credits are short APA-style paragraphs: every role starts its
             // own paragraph with the 0.5 in (3 em) first-line indent and a
@@ -3221,8 +3219,6 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             // paragraph closes with a period so its end is unambiguous. The
             // act heading above them is one size step up from the body so
             // "Music" cannot be mistaken for the text below it.
-            const float creditBodySz = metrics_.text.secondary;
-            const float creditIndent = creditBodySz * 3.0f;
             credits::Act prevAct = credits::Act::Music;
             bool anyAct = false;
             for (const auto& c : albumCredits_) {
@@ -3242,17 +3238,11 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                     names += person;
                 }
                 if (names.empty()) continue;
-                if (names.back() != '.') names += ".";
                 const bool lead = c.act == credits::Act::Setting && settingLeads;
-                rich_text::RichParagraph para;
-                rich_text::appendRun(para, c.role + ": ", true, false);
-                rich_text::appendRun(para, names, false,
-                                     c.act == credits::Act::Issue);
-                std::vector<rich_text::RichParagraph> paras;
-                paras.push_back(std::move(para));
-                std::vector<rich_text::RichWrappedLine> wrapped;
-                rich_text::wrapRichText(canvas, paras, colW, creditBodySz,
-                                        wrapped, creditIndent);
+                std::vector<rich_text::RichWrappedLine> wrapped =
+                    apa::wrapLabeledParagraph(canvas, apaStyle, c.role, names,
+                                              colW,
+                                              c.act == credits::Act::Issue);
                 for (size_t li = 0; li < wrapped.size(); li++) {
                     if (wrapped[li].runs.empty()) continue;
                     CreditSpan row;
@@ -3279,12 +3269,12 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 }
                 if (!td.title.empty()) heading += " \xC2\xB7 " + td.title;
                 td.headingLines.clear();
-                wrapText(canvas, heading, colW, metrics_.text.body,
+                wrapText(canvas, heading, colW, apaStyle.heading2,
                          FontStyle::Bold, td.headingLines);
                 if (td.headingLines.empty()) td.headingLines.push_back(heading);
                 td.metaLines.clear();
                 if (!td.meta.empty())
-                    wrapText(canvas, td.meta, colW, metrics_.text.secondary,
+                    wrapText(canvas, td.meta, colW, apaStyle.body,
                              FontStyle::Roman, td.metaLines);
                 td.spans.clear();
                 for (const auto& c : td.credits) {
@@ -3295,16 +3285,10 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                         names += person;
                     }
                     if (names.empty()) continue;
-                    if (names.back() != '.') names += ".";
-                    rich_text::RichParagraph para;
-                    rich_text::appendRun(para, c.role + ": ", true, false);
-                    rich_text::appendRun(para, names, false,
-                                         c.act == credits::Act::Issue);
-                    std::vector<rich_text::RichParagraph> paras;
-                    paras.push_back(std::move(para));
-                    std::vector<rich_text::RichWrappedLine> wrapped;
-                    rich_text::wrapRichText(canvas, paras, colW, creditBodySz,
-                                            wrapped, creditIndent);
+                    std::vector<rich_text::RichWrappedLine> wrapped =
+                        apa::wrapLabeledParagraph(canvas, apaStyle, c.role,
+                                                  names, colW,
+                                                  c.act == credits::Act::Issue);
                     for (size_t li = 0; li < wrapped.size(); li++) {
                         if (wrapped[li].runs.empty()) continue;
                         CreditSpan row;
@@ -3405,50 +3389,33 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         }
 
         // APA 7 body text: double-spaced (line pitch = 2x the font size).
-        const float lineAdv = metrics_.text.secondary * 2.0f;
-        const float titleAdv = titleArtistAdvance(metrics_.text.title);
+        // Geometry and drawing come from apa_style.hh so this page, Track
+        // details, Credits and Signal chain cannot drift from one another.
+        const apa::Style apaStyle(metrics_);
+        const float lineAdv = apaStyle.bodyAdvance;
         float yy = page.proseY - scroll;
         auto drawBody = [&](const std::vector<rich_text::RichWrappedLine>& lines) {
             for (const auto& ln : lines) {
                 if (ln.runs.empty()) continue;
                 if (onScreen(yy, lineAdv))
-                    rich_text::drawRichTextLine(canvas, ln, page.columnX + ln.indent, yy,
-                                                metrics_.text.secondary,
-                                                toColor(CLR_TEXT_SECONDARY));
+                    apa::drawLine(canvas, apaStyle, ln, page.columnX, yy,
+                                  CLR_TEXT_SECONDARY);
                 yy += lineAdv;
             }
         };
         auto drawHeading = [&](const std::string& heading) {
-            std::vector<std::string> heads;
-            wrapText(canvas, heading, page.columnW, metrics_.text.title,
-                     FontStyle::Bold, heads);
-            for (const auto& h : heads) {
-                drawCentered(h, page.columnX, yy, page.columnW, metrics_.text.title,
-                             CLR_TEXT_PRIMARY, FontStyle::Bold);
-                yy += titleAdv;
-            }
+            yy = apa::drawHeading1(canvas, apaStyle, heading, page.columnX,
+                                   page.columnW, yy, tp.y, tp.y + tp.h);
         };
-        // Shared credit/role paragraph geometry: body in secondary, act/track
-        // headings one step up in body Bold, double-spaced wrapped lines,
-        // bold role labels and a closing period per paragraph.
-        const float creditBody = metrics_.text.secondary;
-        const float creditAct = metrics_.text.body;
-        const float creditAdv = creditBody * 2.0f;
-        const float actAdv = titleArtistAdvance(creditAct);
+        const float creditBody = apaStyle.body;
+        const float creditAct = apaStyle.heading2;
+        const float creditAdv = apaStyle.bodyAdvance;
+        const float actAdv = apaStyle.heading2Advance;
         auto drawCreditRuns = [&](const CreditSpan& span, float y,
                                   ColorRef nameColor) {
             if (!onScreen(y, creditAdv) || span.wrapped.runs.empty()) return;
-            float px = page.columnX + span.wrapped.indent;
-            for (const rich_text::RichRun& run : span.wrapped.runs) {
-                if (run.text.empty()) continue;
-                const FontStyle st = run.bold ? FontStyle::Bold
-                                  : (run.italic ? FontStyle::Italic
-                                                : FontStyle::Roman);
-                const ColorRef clr = run.bold ? CLR_TEXT_PRIMARY : nameColor;
-                textOf(canvas).textStyled(run.text, px, y, creditBody,
-                                  toColor(clr), st);
-                px += textOf(canvas).textWidthStyled(run.text, creditBody, st);
-            }
+            apa::drawLine(canvas, apaStyle, span.wrapped, page.columnX, y,
+                          nameColor);
         };
 
         if (!artistBioRichLines_.empty()) {
@@ -3482,7 +3449,7 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 bool firstRole = true;
                 for (const CreditSpan& span : td.spans) {
                     if (span.roleFirst) {
-                        if (!firstRole) yy += metrics_.space(SP_SM);
+                        if (!firstRole) yy += apaStyle.paragraphGap;
                         firstRole = false;
                     }
                     drawCreditRuns(span, yy, CLR_TEXT_SECONDARY);
@@ -3527,7 +3494,7 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                     continue;
                 }
                 if (span.roleFirst) {
-                    if (!firstRole) yy += metrics_.space(SP_SM);
+                    if (!firstRole) yy += apaStyle.paragraphGap;
                     firstRole = false;
                 }
                 drawCreditRuns(span, yy,
@@ -5086,6 +5053,11 @@ void PlayerWindow::onMouseMove(int x, int y) {
             if (!hoverSettingsExit_)
                 hoverSettingsItem_ = settingsHitTest(x, y);
         }
+        else if (overlay_ != ContentOverlay::None) {
+            // A scene owns the content area; the grid/playlists underneath
+            // are not drawn and must not acquire hover targets that would
+            // leak a hand cursor through the page.
+        }
         else if (navSection_ == NavSection::Playlists)
             onPlaylistsMouseMove(x, y);
         else
@@ -5130,15 +5102,26 @@ CursorShape PlayerWindow::cursorForPoint(int x, int y) const {
         (plHoverRow_ >= 0 || plHoverTile_ >= 0 || plHoverRangeTab_ >= 0))
         return CursorShape::Hand;
 
-    // Inside a scene the whole content area is one click target (it closes),
-    // so the whole content area gets the hand. The ART scene is different: it
-    // took the whole window as a viewing surface, and a hand floating over a
-    // picture tells the listener nothing they don't already know — the pointer
-    // is hidden instead, the same policy ArtWindow applies to its window.
+    // Scenes are pages/lists, not one giant button: the hand belongs only to
+    // the controls a click actually does something on. The ART scene is a
+    // viewing surface (pointer hidden, as ArtWindow); Signal chain is a
+    // reading page whose only click target is its Close button; EqSwitcher is
+    // a list whose rows and Close are clickable; anything else keeps the old
+    // whole-area click-to-close hand.
     if (!settingsOpen_ && overlay_ == ContentOverlay::AlbumArt)
         return CursorShape::Hidden;
-    if (!settingsOpen_ && overlay_ != ContentOverlay::None && ptInRect(rcGrid_, x, y))
+    if (!settingsOpen_ && overlay_ != ContentOverlay::None && ptInRect(rcGrid_, x, y)) {
+        if (overlay_ == ContentOverlay::SignalChain)
+            return ptInRect(rcScClose_, x, y) ? CursorShape::Hand : CursorShape::Arrow;
+        if (overlay_ == ContentOverlay::EqSwitcher) {
+            if (ptInRect(rcEsClose_, x, y)) return CursorShape::Hand;
+            if (ptInRect(rcEsContent_, x, y))
+                for (const LayoutRect& row : esRows_)
+                    if (ptInRect(row, x, y)) return CursorShape::Hand;
+            return CursorShape::Arrow;
+        }
         return CursorShape::Hand;
+    }
 
     // Artwork opens the fullscreen view; the artist photo does too.
     if (!settingsOpen_ && transportArtTex_ != kInvalidTexture &&
@@ -5795,9 +5778,9 @@ void PlayerWindow::onMouseWheel(int x, int y, int delta) {
             // rcGrid_ is taller by the page header, so using it made this
             // ceiling 91*scale px lower than the draw's and the bottom of the
             // page unreachable; when the content landed between the two the
-            // page would not scroll at all. See scViewH_. Pitch is the page's
-            // own line advance, the same number drawSignalChain uses.
-            const int pitch = std::max(1, (int)metrics_.space(30.0f));
+            // page would not scroll at all. See scViewH_. Pitch is the APA
+            // body advance, the same number drawSignalChain uses.
+            const int pitch = std::max(1, (int)std::lround(apa::scrollPitch(metrics_)));
             scrollDiscrete(scRowScroll_, scScrollY_, delta, pitch,
                            scContentH_, scViewH_);
         } else if (overlay_ == ContentOverlay::EqSwitcher) {
@@ -11134,88 +11117,70 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
     Rect c = toRect(content);
     canvas.setClip(c.x, c.y, c.w, c.h);
 
-    const float pad     = metrics_.space(SP_LG);
-    const float labelW  = metrics_.space(190.0f);
-    const int   lineH   = std::max(1, (int)metrics_.space(30.0f));
-    float y = c.y + pad - (float)scScrollY_;
+    // Signal chain is a document page like artist world: same APA style
+    // (headings, double-spaced indented paragraphs, bold field labels and a
+    // closing period), same 820-unit reading column, same scroll rhythm.
+    const apa::Style apaStyle(metrics_);
+    const float pad     = metrics_.space(SP_XL);
+    const float innerW  = std::max(1.0f, c.w - 2.0f * pad);
+    const float colW    = std::min(metrics_.space(820.0f), innerW);
+    const float colX    = c.x + (c.w - colW) * 0.5f;
+    const float top     = c.y;
+    const float bottom  = c.y + c.h;
+    const int   pitch   = std::max(1, (int)std::lround(apa::scrollPitch(metrics_)));
+    float y = top + pad - (float)scScrollY_;
 
-    // ── The value column, and why anything here wraps at all ────────────────
-    //
-    // Every row used to be emitted at a fixed x with no width budget, on the
-    // assumption that one row is one line. Several of these values come from
-    // OUTSIDE the app and have no length limit worth trusting: an AutoEQ
-    // profile name (69 characters in the shipped catalogue, ~103 once its
-    // preamp/biquad suffix is added), btNotice_ (a fixed 76-character sentence
-    // plus a headphone name the listener can rename to anything), a device name
-    // that is a UAC descriptor string, an ALSA device string, or a BlueZ object
-    // path. The clip is pixel-exact per glyph, so the overflow was not even an
-    // ellipsis -- the text was sliced mid-letter at the edge with nothing on
-    // screen saying it had been cut. In portrait this column holds about 46
-    // characters.
-    const float valueW = std::max(metrics_.space(60.0f),
-                                  c.w - pad - labelW - pad);
-
-    // The cache is flushed only when the width changes; every slot checks its
-    // own text (see wrap_cache.hh), so no row has to be registered anywhere.
-    if (scWrapW_ != valueW) {
-        scWrapped_.clear();
-        scWrapW_ = valueW;
+    // The cache is flushed when the reading column changes; each slot also
+    // compares its exact label/value/italic inputs so a dynamic row can never
+    // reuse another row's wrapped lines.
+    if (scApaW_ != colW) {
+        scApa_.clear();
+        scApaW_ = colW;
     }
-    size_t wrapIdx = 0;
-    // Wrapped lines for the next value, built once and then reused. The rows
-    // are visited in the same order every frame, so the running index is a
-    // stable key -- and the cache is cleared whole whenever that order could
-    // have changed.
-    auto linesFor = [&](const std::string& str, float size,
-                        FontStyle style) -> const std::vector<std::string>& {
-        return wrapSlot(scWrapped_, wrapIdx++, str, size, (int)style,
-                        [&](WrapEntry& e) {
-                            wrapText(canvas, str, valueW, size, style, e.lines);
-                            if (e.lines.empty()) e.lines.push_back(str);
-                        });
+    size_t paraIdx = 0;
+    auto paragraph = [&](const std::string& label, const std::string& value,
+                         bool italic) -> const std::vector<rich_text::RichWrappedLine>& {
+        if (paraIdx >= scApa_.size()) scApa_.resize(paraIdx + 1);
+        ScApaEntry& e = scApa_[paraIdx++];
+        if (e.label != label || e.value != value || e.italic != italic) {
+            e.label = label;
+            e.value = value;
+            e.italic = italic;
+            e.lines = apa::wrapLabeledParagraph(canvas, apaStyle, label, value,
+                                                colW, italic);
+        }
+        return e.lines;
     };
-
+    auto drawParagraphLines = [&](const std::vector<rich_text::RichWrappedLine>& lines,
+                                  ColorRef clr) {
+        for (const rich_text::RichWrappedLine& ln : lines) {
+            if (y + apaStyle.bodyAdvance >= top && y <= bottom)
+                apa::drawLine(canvas, apaStyle, ln, colX, y, clr);
+            y += apaStyle.bodyAdvance;
+        }
+    };
+    bool firstSection = true;
     auto section = [&](const char* title) {
-        y += metrics_.space(SP_MD);
-        textOf(canvas).textStyled(title, c.x + pad, y, metrics_.text.caption,
-                          toColor(CLR_TEXT_DIM), FontStyle::Bold);
-        y += lineH;
+        if (!firstSection) y += metrics_.space(SP_LG);
+        firstSection = false;
+        y = apa::drawHeading2(canvas, apaStyle, title, colX, colW, y, top, bottom);
+        y += metrics_.space(SP_XS);
     };
-    // label + value on one row; an empty label continues the previous one, so
-    // a stage's detail lines up under its own text rather than under its name.
-    // A value too long for the column runs on to further lines in the SAME
-    // column, so continuation text stays under the value and never under the
-    // label -- a hanging indent, which is what makes a wrapped row still read
-    // as one row.
     auto row = [&](const std::string& label, const std::string& value, ColorRef clr) {
         if (value.empty()) return;
-        const std::vector<std::string>& lines =
-            linesFor(value, metrics_.text.body, FontStyle::Roman);
-        if (!label.empty())
-            textOf(canvas).textStyled(label, c.x + pad, y, metrics_.text.body,
-                              toColor(CLR_TEXT_SECONDARY), FontStyle::Roman);
-        for (const std::string& ln : lines) {
-            textOf(canvas).textStyled(ln, c.x + pad + labelW, y, metrics_.text.body,
-                              toColor(clr), FontStyle::Roman);
-            y += lineH;
-        }
+        const ColorRef valueClr = (clr == CLR_TEXT_PRIMARY) ? CLR_TEXT_SECONDARY : clr;
+        drawParagraphLines(paragraph(label, value, false), valueClr);
+        y += apaStyle.paragraphGap;
     };
-    auto note = [&](const std::string& s, ColorRef clr) {
-        if (s.empty()) return;
-        const std::vector<std::string>& lines =
-            linesFor(s, metrics_.text.secondary, FontStyle::Italic);
-        for (const std::string& ln : lines) {
-            textOf(canvas).textStyled(ln, c.x + pad + labelW, y, metrics_.text.secondary,
-                              toColor(clr), FontStyle::Italic);
-            y += lineH;
-        }
+    auto note = [&](const std::string& text, ColorRef clr) {
+        if (text.empty()) return;
+        drawParagraphLines(paragraph("", text, true), clr);
+        y += apaStyle.paragraphGap;
     };
 
     const SignalChain& s = chain_;
     if (!s.valid) {
-        textOf(canvas).textStyled("Nothing is playing.", c.x + pad, y, metrics_.text.body,
-                          toColor(CLR_TEXT_DIM), FontStyle::Italic);
-        y += lineH;
+        drawParagraphLines(paragraph("", "Nothing is playing.", true), CLR_TEXT_DIM);
     } else {
         auto fmtHz = [](int hz) {
             // Grouped, because 192000 and 19200 are one glance apart otherwise.
@@ -11228,8 +11193,8 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
             return out + " Hz";
         };
 
-        // ── SOURCE ──
-        section("SOURCE");
+        // ── Source ──
+        section("Source");
         {
             std::string line = s.codec.empty() ? "unknown container" : s.codec;
             line += "  \xC2\xB7  " + fmtHz(s.srcRate);
@@ -11286,10 +11251,11 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
                     char fb[128];
                     snprintf(fb, sizeof(fb), "%-4s %8.0f Hz  %+5.1f dB  Q %.2f",
                              f.type.c_str(), f.fc, f.gain, f.q);
-                    textOf(canvas).textStyled(fb, c.x + pad + labelW + metrics_.space(SP_MD), y,
-                                      metrics_.text.secondary, toColor(CLR_TEXT_DIM),
-                                      FontStyle::Math);
-                    y += metrics_.space(24.0f);
+                    if (y + apaStyle.bodyAdvance >= top && y <= bottom)
+                        textOf(canvas).textStyled(fb, colX + apaStyle.firstLineIndent,
+                                          y, apaStyle.body, toColor(CLR_TEXT_DIM),
+                                          FontStyle::Math);
+                    y += apaStyle.bodyAdvance;
                 }
                 y += metrics_.space(SP_XS);
                 note("64-bit double precision, no FMA contraction.", CLR_TEXT_DIM);
@@ -11336,8 +11302,8 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
             }
         }
 
-        // ── OUTPUT ──
-        section("OUTPUT");
+        // ── Output ──
+        section("Output");
         {
             std::string line = s.backend;
             if (s.outRate > 0)     line += "  \xC2\xB7  " + fmtHz(s.outRate);
@@ -11351,7 +11317,7 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
                 note(bpDetail_, bpState_ == BpState::Degraded ? CLR_WARNING : CLR_TEXT_DIM);
         }
 
-        // ── BLUETOOTH ──
+        // ── Bluetooth ──
         // Its own section, after OUTPUT, because that is where it happens: the
         // rows above describe the PCM handed to the OS, and the A2DP encode
         // takes place AFTER all of them, between the phone and the headphones.
@@ -11362,7 +11328,7 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
         // inside a device name would be understating the largest thing that
         // happens to the audio on a phone.
         if (!s.btDevice.empty()) {
-            section("BLUETOOTH");
+            section("Bluetooth");
             row("Headphones", s.btDevice, CLR_TEXT_PRIMARY);
             if (s.btCodec.empty()) {
                 // Connected, but the codec could not be read. Said plainly:
@@ -11429,15 +11395,13 @@ void PlayerWindow::drawSignalChain(Canvas& canvas, const LayoutRect& area) {
     }
 
     canvas.clearClip();
-    // y has accumulated one lineH per DRAWN line, so this is the real height
-    // now that a row can be more than one line -- it was a count of rows.
     scContentH_ = (int)(y + scScrollY_ - c.y + pad);
     // Same self-healing clamp the album view uses, and for the same reason:
     // the height is measured BY the draw, so recalcLayout() only ever sees the
     // previous frame's value.
     const int viewH  = content.bottom - content.top;
     scViewH_ = viewH;   // published for the wheel handler -- see the member
-    const int capped = snapScroll(scScrollY_, scContentH_, viewH, lineH);
+    const int capped = snapScroll(scScrollY_, scContentH_, viewH, pitch);
     if (capped != scScrollY_) { scScrollY_ = capped; markDirty(); }
 
     // The affordance every other scrolling surface already draws (design system
@@ -12849,6 +12813,53 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         onRButtonDown(x, y);
         return albumWorld_ == AlbumWorld::Artist &&
                pendingTrackJump_ == wantTrack;
+    }
+
+    if (state == "27-signal-chain") {
+        chain_ = SignalChain{};
+        chain_.valid = true;
+        chain_.codec = "FLAC";
+        chain_.srcRate = 96000;
+        chain_.srcBits = 24;
+        chain_.srcChannels = 2;
+        chain_.declRate = 96000;
+        chain_.declBits = 24;
+        chain_.declChannels = 2;
+        chain_.fileSize = 44359694;
+        chain_.durationMs = 140000;
+        chain_.bitperfect = false;
+        chain_.eqActive = true;
+        chain_.eqProfile = "Sony WH-1000XM5";
+        chain_.eqPreamp = -3.2;
+        chain_.eqFilters = {
+            { "PK", 105.0, 2.4, 1.41 },
+            { "PK", 1000.0, -1.2, 1.0 },
+            { "HSC", 8000.0, 1.5, 0.7 },
+        };
+        chain_.eqFilterCount = (int)chain_.eqFilters.size();
+        chain_.quant = Quant::NoiseShaped;
+        chain_.quantFromBits = 32;
+        chain_.quantToBits = 24;
+        chain_.backend = "ALSA";
+        chain_.deviceName = "USB DAC";
+        chain_.wire = "S32_LE";
+        chain_.outRate = 96000;
+        chain_.outBits = 24;
+        chain_.outChannels = 2;
+        bpState_ = BpState::Off;
+        bpDetail_.clear();
+        overlay_ = ContentOverlay::SignalChain;
+        scScrollY_ = 0;
+        scRowScroll_ = {};
+        invalidate();
+        drawFrame();
+        const int cx = (rcGrid_.left + rcGrid_.right) / 2;
+        const int cy = (rcGrid_.top + rcGrid_.bottom) / 2;
+        if (cursorForPoint(cx, cy) != CursorShape::Arrow) return false;
+        int clx = 0, cly = 0;
+        centerOf(rcScClose_, clx, cly);
+        if (cursorForPoint(clx, cly) != CursorShape::Hand) return false;
+        return overlay_ == ContentOverlay::SignalChain;
     }
 
     if (state == "30-settings") { click(rcNavSettings_); return true; }

@@ -1311,19 +1311,18 @@ private:
     int  esContentH_   = 0;           // measured by the draw
     int  esViewH_      = 0;           // published by the draw, like scViewH_
 
-    // Word-wrap cache for the signal chain's value column.
-    //
-    // drawSignalChain runs on every frame; wrapText is O(n^2) with an
-    // allocation per codepoint, so wrapping there unconditionally would put
-    // that cost on every repaint. Each slot remembers the exact text, size and
-    // style it was wrapped from and is reused only when asked for the same
-    // (wrap_cache.hh), so the steady state is one string compare per row.
-    // Deliberately NOT keyed on a signature of "the strings that can change":
-    // that needed every new dynamic row to add itself, and one that did not
-    // (the speaker's volume) froze at its first value. Only the wrap WIDTH
-    // flushes the whole cache.
-    float                                 scWrapW_ = -1.0f;
-    std::vector<WrapEntry>                scWrapped_;
+    // Wrapped-paragraph cache for the signal chain's APA document. A slot is
+    // reused only when label, value and italic flag match exactly; the whole
+    // cache is flushed when the column width changes. Same reason as the old
+    // wrap cache: drawSignalChain runs every frame and wrapping is not free.
+    struct ScApaEntry {
+        std::string label;
+        std::string value;
+        bool italic = false;
+        std::vector<rich_text::RichWrappedLine> lines;
+    };
+    float                                 scApaW_ = -1.0f;
+    std::vector<ScApaEntry>               scApa_;
     void closeOverlay();
     void drawArtOverlay(Canvas& canvas, const LayoutRect& area);
     void releaseOverlayArtTexture();
