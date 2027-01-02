@@ -836,13 +836,13 @@ void PlayerWindow::refreshGlyphs() {
     // ── What to draw ────────────────────────────────────────────────────────
     std::vector<uint32_t> cps;
 
-    // ASCII + Latin-1, Greek and Cyrillic: cheap, bounded, and enough to cover
-    // most European-language metadata outright with no library scan involved.
+    // ASCII + Latin-1: the UI's own text and most Western metadata. Greek,
+    // Cyrillic, Latin Extended and every other script are added below only
+    // when the library actually contains them. Eagerly baking those whole
+    // Unicode blocks multiplied the startup bake for characters no user with
+    // a Western library ever draws; anything newly encountered later (a bio,
+    // an EQ profile name, a search query) goes through the existing miss path.
     for (uint32_t cp = 0x0020; cp <= 0x00FF; cp++) cps.push_back(cp);
-    for (uint32_t cp = 0x0370; cp <= 0x04FF; cp++) cps.push_back(cp);
-
-    // Latin Extended-A/B — Polish, Czech, Turkish, Vietnamese base letters.
-    for (uint32_t cp = 0x0100; cp <= 0x024F; cp++) cps.push_back(cp);
 
     // General punctuation this UI's own prose and real metadata actually use.
     // An em dash coming out as a blank gap is worse than a wrong glyph:
@@ -897,11 +897,18 @@ void PlayerWindow::refreshGlyphs() {
     // ask for — icon boxes derived from layout geometry, the art window's own
     // scale — arrives through the miss path instead of being guessed at here.
     const UiTextSizes& t = metrics_.text;
-    const std::vector<int> sizes = {
-        (int)(t.caption   + 0.5f), (int)(t.secondary + 0.5f),
-        (int)(t.body      + 0.5f), (int)(t.title     + 0.5f),
-        (int)(t.header    + 0.5f),
+    std::vector<int> sizes;
+    auto addSize = [&](float px) {
+        const int v = (int)(px + 0.5f);
+        if (v <= 0) return;
+        if (std::find(sizes.begin(), sizes.end(), v) == sizes.end())
+            sizes.push_back(v);
     };
+    addSize(t.caption);
+    addSize(t.secondary);
+    addSize(t.body);
+    addSize(t.title);
+    addSize(t.header);
 
     // A resize changes every role size, and cells are keyed by size — so
     // without this the old set stays baked forever and each resize adds
@@ -4974,7 +4981,8 @@ static int hitTestListRows(const std::vector<panels::TerminusListRow>& rows, int
 }
 
 int PlayerWindow::trackPanelHitTest(int x, int y) const {
-    if (!trackPanelOpen_ || settingsOpen_) return -1;
+    if (!trackPanelOpen_ || settingsOpen_ || overlay_ != ContentOverlay::None)
+        return -1;
     if (albumWorld_ != AlbumWorld::Album) return -1;
     if (x < trackListLeft_ || x >= trackListRight_) return -1;
     if (y < rcAlbumList_.top + albumDiscStickyH_ || y >= rcAlbumList_.bottom) return -1;
@@ -4996,7 +5004,8 @@ int PlayerWindow::trackPanelHitTest(int x, int y) const {
 // visible band and already scroll-adjusted — unlike trackRowTop_, which
 // stores scroll-0 positions — so this is a plain containment test.
 int PlayerWindow::variantTileHitTest(int x, int y) const {
-    if (!trackPanelOpen_ || settingsOpen_) return -1;
+    if (!trackPanelOpen_ || settingsOpen_ || overlay_ != ContentOverlay::None)
+        return -1;
     if (albumWorld_ != AlbumWorld::Album) return -1;
     for (const auto& [rc, albumIdx] : rcVariantTiles_)
         if (ptInRect(rc, x, y)) return albumIdx;
@@ -5106,7 +5115,8 @@ void PlayerWindow::onMouseMove(int x, int y) {
     } else if (ptInRect(rcTransport_, x, y)) {
         hoverTransportBtn_ = transportBtnHitTest(x, y);
         hoverDspBadge_ = ptInRect(rcDspBadge_, x, y) != 0;
-    } else if (trackPanelOpen_ && !settingsOpen_ && ptInRect(rcTrackPanel_, x, y)) {
+    } else if (trackPanelOpen_ && !settingsOpen_ &&
+               overlay_ == ContentOverlay::None && ptInRect(rcTrackPanel_, x, y)) {
         hoverVariantIdx_ = variantTileHitTest(x, y);
         // The strip lives below the track list, but a wide panel puts later
         // columns inside the list's x span — so the more specific rect wins,
@@ -5157,24 +5167,14 @@ CursorShape PlayerWindow::cursorForPoint(int x, int y) const {
     // over a button says the wrong thing about what a click will do.
     if (searchOpen_ && ptInRect(rcSearch_, x, y)) return CursorShape::Text;
 
-    if (hoverSidebarItem_   >= 0) return CursorShape::Hand;
-    if (hoverTransportBtn_  >= 0) return CursorShape::Hand;
-    if (hoverDspBadge_)           return CursorShape::Hand;
-    if (hoverTrackIdx_      >= 0) return CursorShape::Hand;
-    if (hoverVariantIdx_    >= 0) return CursorShape::Hand;
-    if (hoverAlbumIdx_      >= 0) return CursorShape::Hand;
-    if (hoverSettingsItem_  >= 0) return CursorShape::Hand;
-    if (settingsOpen_ && ptInRect(rcSettingsExit_, x, y)) return CursorShape::Hand;
-    if (navSection_ == NavSection::Playlists && !settingsOpen_ &&
-        (plHoverRow_ >= 0 || plHoverTile_ >= 0 || plHoverRangeTab_ >= 0))
-        return CursorShape::Hand;
-
     // Scenes are pages/lists, not one giant button: the hand belongs only to
-    // the controls a click actually does something on. The ART scene is a
-    // viewing surface (pointer hidden, as ArtWindow); Signal chain is a
-    // reading page whose only click target is its Close button; EqSwitcher is
-    // a list whose rows and Close are clickable; anything else keeps the old
-    // whole-area click-to-close hand.
+    // the controls a click actually does something on. This block runs BEFORE
+    // the ordinary hover flags so a stale track/grid/photo hover from the
+    // scene underneath can never leak its hand shape through the page. The
+    // ART scene is a viewing surface (pointer hidden, as ArtWindow); Signal
+    // chain is a reading page whose only click target is its Close button;
+    // EqSwitcher is a list whose rows and Close are clickable; anything else
+    // keeps the old whole-area click-to-close hand.
     if (!settingsOpen_ && overlay_ == ContentOverlay::AlbumArt)
         return CursorShape::Hidden;
     if (!settingsOpen_ && overlay_ != ContentOverlay::None && ptInRect(rcGrid_, x, y)) {
@@ -5189,6 +5189,18 @@ CursorShape PlayerWindow::cursorForPoint(int x, int y) const {
         }
         return CursorShape::Hand;
     }
+
+    if (hoverSidebarItem_   >= 0) return CursorShape::Hand;
+    if (hoverTransportBtn_  >= 0) return CursorShape::Hand;
+    if (hoverDspBadge_)           return CursorShape::Hand;
+    if (hoverTrackIdx_      >= 0) return CursorShape::Hand;
+    if (hoverVariantIdx_    >= 0) return CursorShape::Hand;
+    if (hoverAlbumIdx_      >= 0) return CursorShape::Hand;
+    if (hoverSettingsItem_  >= 0) return CursorShape::Hand;
+    if (settingsOpen_ && ptInRect(rcSettingsExit_, x, y)) return CursorShape::Hand;
+    if (navSection_ == NavSection::Playlists && !settingsOpen_ &&
+        (plHoverRow_ >= 0 || plHoverTile_ >= 0 || plHoverRangeTab_ >= 0))
+        return CursorShape::Hand;
 
     // Artwork opens the fullscreen view; the artist photo does too.
     if (!settingsOpen_ && transportArtTex_ != kInvalidTexture &&
@@ -5451,8 +5463,21 @@ void PlayerWindow::handleClick(int x, int y) {
     // The DSP badge is a button now, not a hover target. Tested here, in bar
     // B, so it stays reachable while a scene is open — including its own.
     if (ptInRect(rcDspBadge_, x, y)) {
-        if (overlay_ == ContentOverlay::SignalChain) closeOverlay();
-        else { overlay_ = ContentOverlay::SignalChain; scScrollY_ = 0; invalidate(); }
+        if (overlay_ == ContentOverlay::SignalChain) {
+            closeOverlay();
+        } else {
+            overlay_ = ContentOverlay::SignalChain;
+            scScrollY_ = 0;
+            // Drop the old scene's content hover state before its successor
+            // owns the cursor; the next mouse move recomputes only what is
+            // really under the pointer for the new scene.
+            hoverTrackIdx_ = -1;
+            hoverVariantIdx_ = -1;
+            hoverAlbumIdx_ = -1;
+            plHoverRow_ = plHoverTile_ = plHoverRangeTab_ = -1;
+            applyCursor();
+            invalidate();
+        }
         return;
     }
 
@@ -5554,6 +5579,10 @@ void PlayerWindow::handleClick(int x, int y) {
                 overlay_      = ContentOverlay::EqSwitcher;
                 esScrollY_    = 0;
                 esHoverRow_   = -1;
+                hoverTrackIdx_ = -1;
+                hoverVariantIdx_ = -1;
+                hoverAlbumIdx_ = -1;
+                plHoverRow_ = plHoverTile_ = plHoverRangeTab_ = -1;
                 applyCursor();
                 invalidate();
             }
@@ -12921,11 +12950,33 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         chain_.outChannels = 2;
         bpState_ = BpState::Off;
         bpDetail_.clear();
-        overlay_ = ContentOverlay::SignalChain;
-        scScrollY_ = 0;
-        scRowScroll_ = {};
-        invalidate();
+
+        // Start in the album track list with a real track-row hover, then
+        // open Signal chain from the DSP badge and move back over that same
+        // screen area. The hidden track panel must not lend it a hand cursor.
+        click(rcNavAlbum_);
+        if (gridIndices_.empty()) return false;
+        openAlbumView(gridIndices_[0]);
         drawFrame();
+        const int tx = (trackListLeft_ + trackListRight_) / 2;
+        int ty = -1;
+        for (int rowTop : trackRowTop_) {
+            if (rowTop < 0) continue;
+            const int y = rowTop - trackScrollY_ + trackRowHeight_ / 2;
+            if (y > rcTrackPanel_.top && y < rcTrackPanel_.bottom) { ty = y; break; }
+        }
+        if (ty < 0) return false;
+        onMouseMove(tx, ty);
+        if (hoverTrackIdx_ < 0 || cursorForPoint(tx, ty) != CursorShape::Hand)
+            return false;
+
+        click(rcDspBadge_);
+        if (overlay_ != ContentOverlay::SignalChain) return false;
+        drawFrame();
+        onMouseMove(tx, ty);
+        if (hoverTrackIdx_ >= 0 || hoverAlbumIdx_ >= 0 || hoverVariantIdx_ >= 0)
+            return false;
+        if (cursorForPoint(tx, ty) != CursorShape::Arrow) return false;
         const int cx = (rcGrid_.left + rcGrid_.right) / 2;
         const int cy = (rcGrid_.top + rcGrid_.bottom) / 2;
         if (cursorForPoint(cx, cy) != CursorShape::Arrow) return false;
