@@ -75,6 +75,22 @@ struct Album {
 void computeAlbumQualityStats(const std::vector<Track>& tracks,
                               int& avgSampleRate, bool& hasDsd);
 
+// What one audio file says about its credits and identity. `tags` holds
+// "KEY=value" credit lines for credits::fromTags(); `performers` is the whole
+// Qobuz role block (M4A INVOLVEDPEOPLE / FLAC INVOLVEDPEOPLE|PERFORMERS) for
+// credits::fromQobuzPerformers(). `isrc`, `copyright` and the issuer atoms
+// are exposed separately for per-track details. A missing/unsupported file
+// yields empty fields.
+struct TrackCreditTags {
+    std::string performers;
+    std::string isrc;
+    std::string copyright;
+    std::string label;
+    std::string organization;
+    std::vector<std::string> tags;
+};
+TrackCreditTags readTrackCreditTags(const Track& track);
+
 // Vorbis/freeform tags that name a person or a company ("COMPOSER=...",
 // "LABEL=..."), one entry per kept tag, from every FLAC/M4A in `tracks`.
 // WAV has no such block, so it contributes nothing. The grouping into roles

@@ -275,6 +275,10 @@ public:
     void onLButtonDown(int x, int y) override;
     void onLButtonUp(int x, int y) override;
     void onLButtonDblClk(int x, int y) override;
+    // Right click on an album-world track row jumps to that track's details
+    // block in artist world. The desktop hosts deliver the secondary button
+    // through AppView::onRButtonDown.
+    void onRButtonDown(int x, int y) override;
     void onMouseWheel(int x, int y, int delta) override;
     // A DRAG that has ended: the pointer (or the finger) travelled dx,dy with
     // the button held and has just been released. Reported by the host rather
@@ -1093,6 +1097,7 @@ private:
     LayoutRect rcAlbumList_ = {};
     int  albumWorldContentH_  = 0;
     int  artistWorldContentH_ = 0;
+    int  creditsDocY_         = -1;
     // True after a touch has already RESTED on a disc boundary (the end,
     // when another disc or the artist page follows; the start, when a
     // previous disc does). The next toward-that-boundary drag is what
@@ -1156,6 +1161,25 @@ private:
         rich_text::RichWrappedLine wrapped;
     };
     std::vector<CreditSpan> creditSpans_;
+
+    // Per-track details shown in artist world immediately after the artist
+    // biography. credits + meta are loaded with the album; heading/meta/spans
+    // are the width-dependent wrapped draw cache. trackDetailDocY_ records
+    // each track heading's document Y for right-click navigation.
+    struct TrackDetail {
+        int discNumber = 1;
+        int trackNumber = 0;
+        int durationMs = 0;
+        std::string title;
+        std::string meta;
+        std::vector<credits::CreditLine> credits;
+        std::vector<std::string> headingLines;
+        std::vector<std::string> metaLines;
+        std::vector<CreditSpan> spans;
+    };
+    std::vector<TrackDetail> trackDetails_;
+    std::vector<int>         trackDetailDocY_;
+    int pendingTrackJump_ = -1;
     float                    albumTextWrapW_ = -1.0f;
     TextureHandle            artistImgTex_ = kInvalidTexture;
     // Where the artist photo landed this frame, written by drawAlbumView (same

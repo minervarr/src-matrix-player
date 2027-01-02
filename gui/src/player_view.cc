@@ -1298,6 +1298,49 @@ static std::string formatQualityBadge(int sampleRate, int bitDepth) {
     return buf;
 }
 
+static std::string formatTrackDuration(int durationMs) {
+    if (durationMs <= 0) return {};
+    const int totalSec = durationMs / 1000;
+    const int hours = totalSec / 3600;
+    const int mins = (totalSec % 3600) / 60;
+    const int secs = totalSec % 60;
+    char buf[32];
+    if (hours > 0) snprintf(buf, sizeof(buf), "%d:%02d:%02d", hours, mins, secs);
+    else           snprintf(buf, sizeof(buf), "%d:%02d", mins, secs);
+    return buf;
+}
+
+static std::string formatTrackMeta(const Track& tr, int durationMs,
+                                   const std::string& isrc) {
+    std::vector<std::string> parts;
+    const std::string dur = formatTrackDuration(durationMs);
+    if (!dur.empty()) parts.push_back(dur);
+    if (tr.bitDepth > 0 && tr.sampleRate > 0) {
+        char rate[32];
+        const double khz = tr.sampleRate / 1000.0;
+        if (khz == (int)khz) snprintf(rate, sizeof(rate), "%d kHz", (int)khz);
+        else                 snprintf(rate, sizeof(rate), "%.1f kHz", khz);
+        parts.push_back(std::to_string(tr.bitDepth) + "-bit / " + rate);
+    } else if (tr.sampleRate > 0) {
+        char rate[32];
+        const double khz = tr.sampleRate / 1000.0;
+        if (khz == (int)khz) snprintf(rate, sizeof(rate), "%d kHz", (int)khz);
+        else                 snprintf(rate, sizeof(rate), "%.1f kHz", khz);
+        parts.push_back(rate);
+    }
+    if (tr.channels == 1) parts.push_back("mono");
+    else if (tr.channels == 2) parts.push_back("stereo");
+    else if (tr.channels > 2) parts.push_back(std::to_string(tr.channels) + " channels");
+    if (!isrc.empty()) parts.push_back("ISRC " + isrc);
+    std::string out;
+    for (const auto& p : parts) {
+        if (p.empty()) continue;
+        if (!out.empty()) out += " \xC2\xB7 ";
+        out += p;
+    }
+    return out;
+}
+
 void PlayerWindow::drawFrame() {
     // Bake what the LAST frame asked the glyph cache for and did not have —
     // icon boxes and the art window draw at sizes the type roles do not
@@ -2961,7 +3004,8 @@ static void drawSerifUpArrow(Canvas& canvas, float cx, float cy, float inkH) {
 
 bool PlayerWindow::hasArtistWorldContent() const {
     return !albumDescText_.empty() || !artistBioText_.empty()
-        || !artistImgPath_.empty() || !albumCredits_.empty();
+        || !artistImgPath_.empty() || !albumCredits_.empty()
+        || !trackDetails_.empty();
 }
 
 // One disc is one page of the track list. Tracks stay in file order; a new
@@ -3219,6 +3263,58 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                     creditSpans_.push_back(std::move(row));
                 }
             }
+
+            // Per-track details: the heading carries the track-list order
+            // number and title (the only reference the listener has), the
+            // metadata line carries duration/format/ISRC, and every role is
+            // wrapped as the same indented APA paragraph used in Credits.
+            const bool multiDiscAlbum = discs.size() > 1;
+            for (TrackDetail& td : trackDetails_) {
+                std::string heading;
+                if (multiDiscAlbum && td.discNumber > 0) {
+                    heading = "Disc " + std::to_string(td.discNumber) +
+                              " \xC2\xB7 Track " + std::to_string(td.trackNumber);
+                } else {
+                    heading = "Track " + std::to_string(td.trackNumber);
+                }
+                if (!td.title.empty()) heading += " \xC2\xB7 " + td.title;
+                td.headingLines.clear();
+                wrapText(canvas, heading, colW, metrics_.text.body,
+                         FontStyle::Bold, td.headingLines);
+                if (td.headingLines.empty()) td.headingLines.push_back(heading);
+                td.metaLines.clear();
+                if (!td.meta.empty())
+                    wrapText(canvas, td.meta, colW, metrics_.text.secondary,
+                             FontStyle::Roman, td.metaLines);
+                td.spans.clear();
+                for (const auto& c : td.credits) {
+                    std::string names;
+                    for (const auto& person : c.people) {
+                        if (person.empty()) continue;
+                        if (!names.empty()) names += " \xC2\xB7 ";
+                        names += person;
+                    }
+                    if (names.empty()) continue;
+                    if (names.back() != '.') names += ".";
+                    rich_text::RichParagraph para;
+                    rich_text::appendRun(para, c.role + ": ", true, false);
+                    rich_text::appendRun(para, names, false,
+                                         c.act == credits::Act::Issue);
+                    std::vector<rich_text::RichParagraph> paras;
+                    paras.push_back(std::move(para));
+                    std::vector<rich_text::RichWrappedLine> wrapped;
+                    rich_text::wrapRichText(canvas, paras, colW, creditBodySz,
+                                            wrapped, creditIndent);
+                    for (size_t li = 0; li < wrapped.size(); li++) {
+                        if (wrapped[li].runs.empty()) continue;
+                        CreditSpan row;
+                        row.act = c.act;
+                        row.roleFirst = (li == 0);
+                        row.wrapped = std::move(wrapped[li]);
+                        td.spans.push_back(std::move(row));
+                    }
+                }
+            }
             albumTextWrapW_ = colW;
         }
 
@@ -3332,10 +3428,67 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                 yy += titleAdv;
             }
         };
+        // Shared credit/role paragraph geometry: body in secondary, act/track
+        // headings one step up in body Bold, double-spaced wrapped lines,
+        // bold role labels and a closing period per paragraph.
+        const float creditBody = metrics_.text.secondary;
+        const float creditAct = metrics_.text.body;
+        const float creditAdv = creditBody * 2.0f;
+        const float actAdv = titleArtistAdvance(creditAct);
+        auto drawCreditRuns = [&](const CreditSpan& span, float y,
+                                  ColorRef nameColor) {
+            if (!onScreen(y, creditAdv) || span.wrapped.runs.empty()) return;
+            float px = page.columnX + span.wrapped.indent;
+            for (const rich_text::RichRun& run : span.wrapped.runs) {
+                if (run.text.empty()) continue;
+                const FontStyle st = run.bold ? FontStyle::Bold
+                                  : (run.italic ? FontStyle::Italic
+                                                : FontStyle::Roman);
+                const ColorRef clr = run.bold ? CLR_TEXT_PRIMARY : nameColor;
+                textOf(canvas).textStyled(run.text, px, y, creditBody,
+                                  toColor(clr), st);
+                px += textOf(canvas).textWidthStyled(run.text, creditBody, st);
+            }
+        };
+
         if (!artistBioRichLines_.empty()) {
             drawHeading("About the artist");
             yy += metrics_.space(SP_SM);
             drawBody(artistBioRichLines_);
+            yy += metrics_.space(SP_XL);
+        }
+        if (!trackDetails_.empty()) {
+            drawHeading("Track details");
+            yy += metrics_.space(SP_SM);
+            if (trackDetailDocY_.size() != trackDetails_.size())
+                trackDetailDocY_.assign(trackDetails_.size(), -1);
+            for (size_t ti = 0; ti < trackDetails_.size(); ti++) {
+                TrackDetail& td = trackDetails_[ti];
+                if (ti > 0) yy += metrics_.space(SP_LG);
+                trackDetailDocY_[ti] = (int)(yy + scroll);
+                for (const auto& hl : td.headingLines) {
+                    if (onScreen(yy, actAdv))
+                        textOf(canvas).textStyled(hl, page.columnX, yy, creditAct,
+                                          toColor(CLR_TEXT_PRIMARY), FontStyle::Bold);
+                    yy += actAdv;
+                }
+                for (const auto& ml : td.metaLines) {
+                    if (onScreen(yy, creditBody * 1.5f))
+                        textOf(canvas).textStyled(ml, page.columnX, yy, creditBody,
+                                          toColor(CLR_TEXT_SECONDARY), FontStyle::Roman);
+                    yy += creditBody * 1.5f;
+                }
+                if (!td.metaLines.empty()) yy += metrics_.space(SP_XS);
+                bool firstRole = true;
+                for (const CreditSpan& span : td.spans) {
+                    if (span.roleFirst) {
+                        if (!firstRole) yy += metrics_.space(SP_SM);
+                        firstRole = false;
+                    }
+                    drawCreditRuns(span, yy, CLR_TEXT_SECONDARY);
+                    yy += creditAdv;
+                }
+            }
             yy += metrics_.space(SP_XL);
         }
         if (!albumDescRichLines_.empty()) {
@@ -3353,18 +3506,12 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
             yy += metrics_.space(SP_SM);
             drawBody(albumDescRichLines_);
         }
+        creditsDocY_ = -1;
         if (!creditSpans_.empty()) {
             yy += metrics_.space(SP_XL);
+            creditsDocY_ = (int)(yy + scroll);
             drawHeading("Credits");
             yy += metrics_.space(SP_SM);
-            // APA-style credit paragraphs: double-spaced body (line pitch =
-            // 2x the font size), first-line indent, bold role label, middle
-            // dots between names and a closing period. Act headings are one
-            // size step above the body so the hierarchy is visible.
-            const float creditBody = metrics_.text.secondary;
-            const float creditAct = metrics_.text.body;
-            const float creditAdv = creditBody * 2.0f;
-            const float actAdv = titleArtistAdvance(creditAct);
             bool firstAct = true;
             bool firstRole = true;
             for (const CreditSpan& span : creditSpans_) {
@@ -3383,22 +3530,8 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
                     if (!firstRole) yy += metrics_.space(SP_SM);
                     firstRole = false;
                 }
-                if (onScreen(yy, creditAdv) && !span.wrapped.runs.empty()) {
-                    float px = page.columnX + span.wrapped.indent;
-                    const ColorRef nameColor = span.lead ? CLR_TEXT_PRIMARY
-                                                         : CLR_TEXT_SECONDARY;
-                    for (const rich_text::RichRun& run : span.wrapped.runs) {
-                        if (run.text.empty()) continue;
-                        const FontStyle st = run.bold ? FontStyle::Bold
-                                          : (run.italic ? FontStyle::Italic
-                                                        : FontStyle::Roman);
-                        const ColorRef clr = run.bold ? CLR_TEXT_PRIMARY
-                                                      : nameColor;
-                        textOf(canvas).textStyled(run.text, px, yy, creditBody,
-                                          toColor(clr), st);
-                        px += textOf(canvas).textWidthStyled(run.text, creditBody, st);
-                    }
-                }
+                drawCreditRuns(span, yy,
+                               span.lead ? CLR_TEXT_PRIMARY : CLR_TEXT_SECONDARY);
                 yy += creditAdv;
             }
         }
@@ -3417,6 +3550,23 @@ void PlayerWindow::drawAlbumView(Canvas& canvas) {
         const int clamped = snapScroll(artistScrollY_, artistWorldContentH_,
                                        panelH, trackRowHeight_);
         if (clamped != artistScrollY_) { artistScrollY_ = clamped; markDirty(); }
+        if (pendingTrackJump_ >= 0) {
+            const int want = pendingTrackJump_;
+            pendingTrackJump_ = -1;
+            if (want >= 0 && want < (int)trackDetailDocY_.size() &&
+                trackDetailDocY_[want] >= 0) {
+                const int target = trackDetailDocY_[want] - rcTrackPanel_.top -
+                                   (int)metrics_.space(SP_XS);
+                const int clampedTarget = snapScroll(target, artistWorldContentH_,
+                                                     panelH, trackRowHeight_);
+                artistScrollY_ = clampedTarget;
+                const int pitch = std::max(1, trackRowHeight_);
+                artistRowScroll_ = {};
+                artistRowScroll_.row = clampedTarget / pitch;
+                artistRowScroll_.free = (float)(artistRowScroll_.row * pitch);
+                markDirty();
+            }
+        }
         canvas.clearClip();
         return;
     }
@@ -4154,6 +4304,10 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
     artistBioRichLines_.clear();
     albumCredits_.clear();
     creditSpans_.clear();
+    trackDetails_.clear();
+    trackDetailDocY_.clear();
+    pendingTrackJump_ = -1;
+    creditsDocY_ = -1;
     albumTextWrapW_ = -1.0f;
     if (artistImgTex_ != kInvalidTexture) {
         renderer_->destroy_texture(artistImgTex_);
@@ -4285,6 +4439,92 @@ void PlayerWindow::loadAlbumViewContent(int albumIdx) {
         creditTags.insert(creditTags.end(), issueTags.begin(), issueTags.end());
         albumCredits_ = credits::fromTags(creditTags);
     }
+
+    // Per-track details: one block per track in track-list order. The
+    // manifest is preferred; each field falls back to the audio file's own
+    // tags when the manifest is absent or incomplete (M4A INVOLVEDPEOPLE,
+    // PRODUCER, ISRC, LABEL/ORGANIZATION, COMPOSER, cprt).
+    auto findManifestTrack = [&](const Track& tr) -> const StreamerTrackManifest* {
+        if (!haveManifest) return nullptr;
+        const std::string base = fsys::u8path(tr.filePath).filename().u8string();
+        for (const auto& tm : manifest.tracks)
+            if (!tm.file.empty() && tm.file == base) return &tm;
+        const std::string stem = fsys::u8path(tr.filePath).stem().u8string();
+        if (stem.rfind("track", 0) == 0 && stem.size() > 5) {
+            int id = 0;
+            bool digits = true;
+            for (size_t k = 5; k < stem.size(); k++) {
+                const char ch = stem[k];
+                if (ch < '0' || ch > '9') { digits = false; break; }
+                id = id * 10 + (ch - '0');
+            }
+            if (digits)
+                for (const auto& tm : manifest.tracks)
+                    if (tm.id == id) return &tm;
+        }
+        return nullptr;
+    };
+
+    for (size_t ti = 0; ti < a.tracks.size(); ti++) {
+        const Track& tr = a.tracks[ti];
+        const StreamerTrackManifest* mt = findManifestTrack(tr);
+        TrackDetail td;
+        td.discNumber = tr.discNumber > 0 ? tr.discNumber
+                      : (mt && mt->discNumber > 0 ? mt->discNumber : 1);
+        td.trackNumber = tr.trackNumber > 0 ? tr.trackNumber
+                       : (mt && mt->trackNumber > 0 ? mt->trackNumber
+                                                    : (int)ti + 1);
+        td.title = (mt && !mt->title.empty()) ? mt->title : tr.title;
+        if (td.title.empty())
+            td.title = "Track " + std::to_string(td.trackNumber);
+        td.durationMs = tr.durationMs > 0 ? tr.durationMs
+                      : (mt ? mt->durationSec * 1000 : 0);
+
+        TrackCreditTags fileTags;
+        const bool needFileTags = !mt || mt->performers.empty() ||
+                                  mt->isrc.empty() || mt->copyright.empty();
+        if (needFileTags) fileTags = readTrackCreditTags(tr);
+
+        const std::string performers = (mt && !mt->performers.empty())
+                                         ? mt->performers : fileTags.performers;
+        if (!performers.empty())
+            td.credits = credits::fromQobuzPerformers({performers});
+        else
+            td.credits = credits::fromTags(fileTags.tags);
+
+        auto hasIssueRole = [&](const char* role) {
+            for (const auto& line : td.credits)
+                if (line.act == credits::Act::Issue && line.role == role)
+                    return true;
+            return false;
+        };
+        if (mt && !mt->lyricsPublishers.empty() && !hasIssueRole("Publisher")) {
+            credits::CreditLine pub;
+            pub.act = credits::Act::Issue;
+            pub.role = "Publisher";
+            for (const std::string& p : mt->lyricsPublishers) {
+                if (p.empty()) continue;
+                bool dup = false;
+                for (const std::string& have : pub.people)
+                    if (have == p) { dup = true; break; }
+                if (!dup) pub.people.push_back(p);
+            }
+            if (!pub.people.empty()) td.credits.push_back(std::move(pub));
+        }
+        const std::string copyright = (mt && !mt->copyright.empty())
+                                        ? mt->copyright : fileTags.copyright;
+        if (!copyright.empty() && !hasIssueRole("Copyright")) {
+            credits::CreditLine cp;
+            cp.act = credits::Act::Issue;
+            cp.role = "Copyright";
+            cp.people.push_back(copyright);
+            td.credits.push_back(std::move(cp));
+        }
+        const std::string isrc = (mt && !mt->isrc.empty()) ? mt->isrc : fileTags.isrc;
+        td.meta = formatTrackMeta(tr, td.durationMs, isrc);
+        trackDetails_.push_back(std::move(td));
+    }
+    trackDetailDocY_.assign(trackDetails_.size(), -1);
 }
 
 // The downloader library that owns this album folder, or nullptr.
@@ -5043,6 +5283,29 @@ void PlayerWindow::onLButtonUp(int x, int y) {
     if (std::abs(x - pressX_) > slop || std::abs(y - pressY_) > slop) return;
 
     handleClick(pressX_, pressY_);
+}
+
+void PlayerWindow::onRButtonDown(int x, int y) {
+    if (!trackPanelOpen_ || settingsOpen_ || overlay_ != ContentOverlay::None)
+        return;
+    if (albumWorld_ != AlbumWorld::Album) return;
+    const int track = trackPanelHitTest(x, y);
+    if (track < 0 || track >= (int)trackDetails_.size()) return;
+
+    // Right click on a track row jumps to that track's block in the
+    // per-track details section (artist world). The pending index is resolved
+    // by drawAlbumView after it measures the block's document Y, so the jump
+    // lands exactly on the track heading instead of guessing a scroll offset.
+    albumWorld_ = AlbumWorld::Artist;
+    artistScrollY_ = 0;
+    artistRowScroll_ = {};
+    artistLeaveCue_ = false;
+    albumPagerArmed_ = false;
+    albumPager_ = {};
+    pendingTrackJump_ = track;
+    hoverTrackIdx_ = -1;
+    applyCursor();
+    invalidate();
 }
 
 void PlayerWindow::handleClick(int x, int y) {
@@ -12550,10 +12813,42 @@ bool PlayerWindow::captureGoTo(const std::string& state) {
         artistRowScroll_ = {};
         drawFrame();
         const int panelH = rcTrackPanel_.bottom - rcTrackPanel_.top;
-        artistScrollY_ = std::max(0, artistWorldContentH_ - panelH -
-                                    (state == "23-album-credits" ? 1900 : 0));
+        if (state == "23-album-credits" && creditsDocY_ >= 0)
+            artistScrollY_ = std::max(0, creditsDocY_ - rcTrackPanel_.top -
+                                        (int)metrics_.space(SP_MD));
+        else
+            artistScrollY_ = std::max(0, artistWorldContentH_ - panelH);
         invalidate();
         return true;
+    }
+
+    if (state == "25-track-details-jump") {
+        click(rcNavAlbum_);
+        int target = -1;
+        for (int idx : gridIndices_) {
+            openAlbumView(idx);
+            if (trackDetails_.size() < 3) continue;
+            const Album& a = albums_[(size_t)idx];
+            if (a.name == "releaseu33hljagrjagq" ||
+                a.displayName.find("LUX") != std::string::npos) {
+                target = idx;
+                break;
+            }
+            if (target < 0) target = idx;
+        }
+        if (target < 0) return false;
+        openAlbumView(target);
+        drawFrame();                       // populate trackRowTop_
+        const int wantTrack = std::min(4, (int)trackDetails_.size() - 1);
+        if (wantTrack < 0 || wantTrack >= (int)trackRowTop_.size())
+            return false;
+        const int x = (trackListLeft_ + trackListRight_) / 2;
+        const int y = trackRowTop_[(size_t)wantTrack] - trackScrollY_ +
+                      trackRowHeight_ / 2;
+        onMouseMove(x, y);
+        onRButtonDown(x, y);
+        return albumWorld_ == AlbumWorld::Artist &&
+               pendingTrackJump_ == wantTrack;
     }
 
     if (state == "30-settings") { click(rcNavSettings_); return true; }

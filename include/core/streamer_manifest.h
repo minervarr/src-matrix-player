@@ -16,8 +16,11 @@ struct StreamerTrackManifest {
     std::string performer;
     std::string performers;   // Qobuz's full "Name, Role, ... - ..." credits
     std::string copyright;
+    std::string isrc;
     std::string lyricsLrc;
     std::string lyricsJson;
+    std::string lyricsWriters;
+    std::vector<std::string> lyricsPublishers;
 };
 
 struct StreamerReleaseManifest {

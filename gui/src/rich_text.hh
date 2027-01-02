@@ -56,8 +56,8 @@ inline void appendUtf8(std::string& out, uint32_t cp) {
     }
 }
 
-inline std::string decodeEntity(const std::string& ent) {
-    if (ent.empty()) return "&" + ent + ";";
+inline bool decodeEntityTo(const std::string& ent, std::string& out) {
+    if (ent.empty()) return false;
     if (ent[0] == '#') {
         uint32_t cp = 0;
         try {
@@ -65,32 +65,54 @@ inline std::string decodeEntity(const std::string& ent) {
                 cp = (uint32_t)std::stoul(ent.substr(2), nullptr, 16);
             else
                 cp = (uint32_t)std::stoul(ent.substr(1), nullptr, 10);
-        } catch (...) { return "&" + ent + ";"; }
-        std::string out;
+        } catch (...) { return false; }
+        if (cp == 0) return false;
         appendUtf8(out, cp);
-        return out;
+        return true;
     }
-    if (ent == "amp") return "&";
-    if (ent == "lt") return "<";
-    if (ent == "gt") return ">";
-    if (ent == "quot" || ent == "QUOT") return "\"";
-    if (ent == "apos") return "'";
-    if (ent == "nbsp") return " ";
-    if (ent == "mdash") return "\xE2\x80\x94";
-    if (ent == "ndash") return "\xE2\x80\x93";
-    if (ent == "hellip") return "\xE2\x80\xA6";
-    if (ent == "rsquo") return "\xE2\x80\x99";
-    if (ent == "lsquo") return "\xE2\x80\x98";
-    if (ent == "ldquo") return "\xE2\x80\x9C";
-    if (ent == "rdquo") return "\xE2\x80\x9D";
-    if (ent == "copy") return "\xC2\xA9";
-    if (ent == "eacute") return "\xC3\xA9";
-    if (ent == "egrave") return "\xC3\xA8";
-    if (ent == "aacute") return "\xC3\xA1";
-    if (ent == "oacute") return "\xC3\xB3";
-    if (ent == "iacute") return "\xC3\xAD";
-    if (ent == "uacute") return "\xC3\xBA";
-    if (ent == "ntilde") return "\xC3\xB1";
+    if (ent == "amp" || ent == "AMP")        { out = "&"; return true; }
+    if (ent == "lt" || ent == "LT")          { out = "<"; return true; }
+    if (ent == "gt" || ent == "GT")          { out = ">"; return true; }
+    if (ent == "quot" || ent == "QUOT")      { out = "\""; return true; }
+    if (ent == "apos")                       { out = "'"; return true; }
+    if (ent == "nbsp")                       { out = " "; return true; }
+    if (ent == "mdash")                      { out = "\xE2\x80\x94"; return true; }
+    if (ent == "ndash")                      { out = "\xE2\x80\x93"; return true; }
+    if (ent == "hellip")                     { out = "\xE2\x80\xA6"; return true; }
+    if (ent == "rsquo")                      { out = "\xE2\x80\x99"; return true; }
+    if (ent == "lsquo")                      { out = "\xE2\x80\x98"; return true; }
+    if (ent == "ldquo")                      { out = "\xE2\x80\x9C"; return true; }
+    if (ent == "rdquo")                      { out = "\xE2\x80\x9D"; return true; }
+    if (ent == "copy" || ent == "COPY")      { out = "\xC2\xA9"; return true; }
+    if (ent == "reg" || ent == "REG")        { out = "\xC2\xAE"; return true; }
+    if (ent == "trade")                      { out = "\xE2\x84\xA2"; return true; }
+    if (ent == "middot")                     { out = "\xC2\xB7"; return true; }
+    if (ent == "bull")                       { out = "\xE2\x80\xA2"; return true; }
+    if (ent == "deg")                        { out = "\xC2\xB0"; return true; }
+    if (ent == "plusmn")                     { out = "\xC2\xB1"; return true; }
+    if (ent == "times")                      { out = "\xC3\x97"; return true; }
+    if (ent == "divide")                     { out = "\xC3\xB7"; return true; }
+    if (ent == "laquo")                      { out = "\xC2\xAB"; return true; }
+    if (ent == "raquo")                      { out = "\xC2\xBB"; return true; }
+    if (ent == "cent")                       { out = "\xC2\xA2"; return true; }
+    if (ent == "pound")                      { out = "\xC2\xA3"; return true; }
+    if (ent == "yen")                        { out = "\xC2\xA5"; return true; }
+    if (ent == "euro")                       { out = "\xE2\x82\xAC"; return true; }
+    if (ent == "sect")                       { out = "\xC2\xA7"; return true; }
+    if (ent == "para")                       { out = "\xC2\xB6"; return true; }
+    if (ent == "eacute")                     { out = "\xC3\xA9"; return true; }
+    if (ent == "egrave")                     { out = "\xC3\xA8"; return true; }
+    if (ent == "aacute")                     { out = "\xC3\xA1"; return true; }
+    if (ent == "oacute")                     { out = "\xC3\xB3"; return true; }
+    if (ent == "iacute")                     { out = "\xC3\xAD"; return true; }
+    if (ent == "uacute")                     { out = "\xC3\xBA"; return true; }
+    if (ent == "ntilde")                     { out = "\xC3\xB1"; return true; }
+    return false;
+}
+
+inline std::string decodeEntity(const std::string& ent) {
+    std::string out;
+    if (decodeEntityTo(ent, out)) return out;
     return "&" + ent + ";";
 }
 
@@ -207,12 +229,48 @@ inline std::vector<RichParagraph> parseRichText(const std::string& input) {
             }
             continue;
         }
-        if (html && input[i] == '&') {
-            size_t semi = input.find(';', i + 1);
-            if (semi != std::string::npos && semi - i <= 12) {
-                std::string ent = input.substr(i + 1, semi - i - 1);
-                appendText(decodeEntity(ent));
-                i = semi + 1;
+        if (input[i] == '&') {
+            size_t j = i + 1;
+            std::string decoded;
+            bool matched = false;
+            if (j < input.size() && input[j] == '#') {
+                j++;
+                if (j < input.size() && (input[j] == 'x' || input[j] == 'X')) {
+                    j++;
+                    const size_t start = j;
+                    while (j < input.size() &&
+                           std::isxdigit((unsigned char)input[j]) &&
+                           j - start < 8) ++j;
+                    if (j > start) {
+                        const std::string ent =
+                            input.substr(i + 1, j - (i + 1));
+                        matched = decodeEntityTo(ent, decoded);
+                    }
+                } else {
+                    const size_t start = j;
+                    while (j < input.size() &&
+                           std::isdigit((unsigned char)input[j]) &&
+                           j - start < 8) ++j;
+                    if (j > start) {
+                        const std::string ent =
+                            input.substr(i + 1, j - (i + 1));
+                        matched = decodeEntityTo(ent, decoded);
+                    }
+                }
+            } else {
+                const size_t start = j;
+                while (j < input.size() &&
+                       std::isalnum((unsigned char)input[j]) &&
+                       j - start < 32) ++j;
+                if (j > start) {
+                    const std::string ent = input.substr(start, j - start);
+                    matched = decodeEntityTo(ent, decoded);
+                }
+            }
+            if (matched) {
+                appendText(decoded);
+                i = j;
+                if (i < input.size() && input[i] == ';') i++;
                 continue;
             }
         }

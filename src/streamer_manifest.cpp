@@ -91,17 +91,26 @@ bool loadStreamerReleaseManifest(const std::string& releaseDir,
                 tm.performer = strOr(t, "performer");
                 tm.performers = strOr(t, "performers");
                 tm.copyright = strOr(t, "copyright");
-                if (tm.performers.empty()) {
-                    auto tq = t.find("qobuz");
-                    if (tq != t.end() && tq->is_object()) {
-                        tm.performers = strOr(*tq, "performers");
-                        if (tm.copyright.empty()) tm.copyright = strOr(*tq, "copyright");
-                    }
+                tm.isrc = strOr(t, "isrc");
+                auto tq = t.find("qobuz");
+                if (tq != t.end() && tq->is_object()) {
+                    if (tm.performers.empty()) tm.performers = strOr(*tq, "performers");
+                    if (tm.copyright.empty()) tm.copyright = strOr(*tq, "copyright");
+                    if (tm.isrc.empty()) tm.isrc = strOr(*tq, "isrc");
                 }
                 auto ly = t.find("lyrics");
                 if (ly != t.end() && ly->is_object()) {
                     tm.lyricsLrc = strOr(*ly, "lrc");
                     tm.lyricsJson = strOr(*ly, "json");
+                    tm.lyricsWriters = strOr(*ly, "writers");
+                    auto pub = ly->find("publishers");
+                    if (pub != ly->end() && pub->is_array()) {
+                        for (const auto& p : *pub) {
+                            if (!p.is_object()) continue;
+                            const std::string c = strOr(p, "copyright");
+                            if (!c.empty()) tm.lyricsPublishers.push_back(c);
+                        }
+                    }
                 }
                 out.tracks.push_back(std::move(tm));
             }

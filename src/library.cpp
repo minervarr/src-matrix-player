@@ -920,66 +920,87 @@ static Track quickParseM4A(const std::string& path, int64_t size, int64_t mtime)
     return t;
 }
 
+TrackCreditTags readTrackCreditTags(const Track& t) {
+    TrackCreditTags out;
+    std::string ext = fs::u8path(t.filePath).extension().u8string();
+    lowerAscii(ext);
+    if (ext == ".m4a") {
+        Mp4FlacInfo info;
+        if (!parseMp4FlacFile(t.filePath, info)) return out;
+        out.performers = info.tags.involvedPeople;
+        out.isrc = info.tags.isrc;
+        out.copyright = info.tags.copyright;
+        out.label = info.tags.label;
+        out.organization = info.tags.organization;
+        if (!info.tags.composer.empty()) {
+            std::string c = info.tags.composer;
+            for (char& ch : c) if (ch == '/') ch = ';';
+            out.tags.push_back("COMPOSER=" + c);
+        }
+        for (const std::string& producer : info.tags.producers)
+            if (!producer.empty()) out.tags.push_back("PRODUCER=" + producer);
+        if (!info.tags.copyright.empty())
+            out.tags.push_back("COPYRIGHT=" + info.tags.copyright);
+        if (!info.tags.label.empty())
+            out.tags.push_back("LABEL=" + info.tags.label);
+        if (!info.tags.organization.empty())
+            out.tags.push_back("ORGANIZATION=" + info.tags.organization);
+        return out;
+    }
+    if (ext != ".flac") return out;
+
+    FLAC__Metadata_SimpleIterator* it = FLAC__metadata_simple_iterator_new();
+    if (!it) return out;
+    if (FLAC__metadata_simple_iterator_init(it, t.filePath.c_str(),
+                                            /*read_only=*/true,
+                                            /*preserve_file_stats=*/true)) {
+        do {
+            if (FLAC__metadata_simple_iterator_get_block_type(it) !=
+                FLAC__METADATA_TYPE_VORBIS_COMMENT)
+                continue;
+            FLAC__StreamMetadata* block = FLAC__metadata_simple_iterator_get_block(it);
+            if (!block) continue;
+            const auto& vc = block->data.vorbis_comment;
+            for (unsigned i = 0; i < vc.num_comments; i++) {
+                const char* entry = (const char*)vc.comments[i].entry;
+                const unsigned length = vc.comments[i].length;
+                const std::string_view s(entry, length);
+                const size_t eq = s.find('=');
+                if (eq == std::string_view::npos) continue;
+                std::string key(s.substr(0, eq));
+                lowerAscii(key);
+                const std::string value(s.substr(eq + 1));
+                if (key == "involvedpeople" || key == "performers") {
+                    if (!out.performers.empty()) out.performers += " - ";
+                    out.performers += value;
+                    continue;
+                }
+                if (key == "isrc") {
+                    out.isrc = value;
+                    continue;
+                }
+                if (!credits::isCreditTag(s.substr(0, eq))) continue;
+                out.tags.emplace_back(s);
+                if (key == "copyright") out.copyright = value;
+                else if (key == "label") out.label = value;
+                else if (key == "organization") out.organization = value;
+            }
+            FLAC__metadata_object_delete(block);
+        } while (FLAC__metadata_simple_iterator_next(it));
+    }
+    FLAC__metadata_simple_iterator_delete(it);
+    return out;
+}
+
 void readAlbumCreditTags(const std::vector<Track>& tracks,
                          std::vector<std::string>& out,
                          std::vector<std::string>* performerBlocks) {
     for (const Track& t : tracks) {
-        std::string ext = fs::u8path(t.filePath).extension().u8string();
-        lowerAscii(ext);
-        if (ext == ".m4a") {
-            Mp4FlacInfo info;
-            if (!parseMp4FlacFile(t.filePath, info)) continue;
-            if (!info.tags.involvedPeople.empty() && performerBlocks) {
-                performerBlocks->push_back(info.tags.involvedPeople);
-            } else if (!info.tags.composer.empty()) {
-                std::string c = info.tags.composer;
-                for (char& ch : c) if (ch == '/') ch = ';';
-                out.push_back("COMPOSER=" + c);
-            }
-            for (const std::string& producer : info.tags.producers)
-                if (!producer.empty()) out.push_back("PRODUCER=" + producer);
-            if (!info.tags.copyright.empty())
-                out.push_back("COPYRIGHT=" + info.tags.copyright);
-            if (!info.tags.label.empty())
-                out.push_back("LABEL=" + info.tags.label);
-            if (!info.tags.organization.empty())
-                out.push_back("ORGANIZATION=" + info.tags.organization);
-            continue;
-        }
-        if (ext != ".flac") continue;
-
-        FLAC__Metadata_SimpleIterator* it = FLAC__metadata_simple_iterator_new();
-        if (!it) continue;
-        if (FLAC__metadata_simple_iterator_init(it, t.filePath.c_str(),
-                                                /*read_only=*/true,
-                                                /*preserve_file_stats=*/true)) {
-            do {
-                if (FLAC__metadata_simple_iterator_get_block_type(it) !=
-                    FLAC__METADATA_TYPE_VORBIS_COMMENT)
-                    continue;
-                FLAC__StreamMetadata* block = FLAC__metadata_simple_iterator_get_block(it);
-                if (!block) continue;
-                const auto& vc = block->data.vorbis_comment;
-                for (unsigned i = 0; i < vc.num_comments; i++) {
-                    const char* entry = (const char*)vc.comments[i].entry;
-                    const unsigned length = vc.comments[i].length;
-                    const std::string_view s(entry, length);
-                    const size_t eq = s.find('=');
-                    if (eq == std::string_view::npos) continue;
-                    std::string key(s.substr(0, eq));
-                    lowerAscii(key);
-                    if (key == "involvedpeople" || key == "performers") {
-                        if (performerBlocks)
-                            performerBlocks->emplace_back(s.substr(eq + 1));
-                        continue;
-                    }
-                    if (!credits::isCreditTag(s.substr(0, eq))) continue;
-                    out.emplace_back(s);
-                }
-                FLAC__metadata_object_delete(block);
-            } while (FLAC__metadata_simple_iterator_next(it));
-        }
-        FLAC__metadata_simple_iterator_delete(it);
+        TrackCreditTags info = readTrackCreditTags(t);
+        if (!info.performers.empty() && performerBlocks)
+            performerBlocks->push_back(info.performers);
+        for (std::string& tag : info.tags)
+            out.push_back(std::move(tag));
     }
 }
 
