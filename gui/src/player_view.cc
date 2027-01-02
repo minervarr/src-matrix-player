@@ -4002,6 +4002,7 @@ bool PlayerWindow::albumListAtEnd() const {
 void PlayerWindow::scrollAlbumView(int delta) {
     const int pitch = trackRowHeight_;
     if (pitch <= 0) return;
+    const bool touch = host_ && host_->inputIsTouch();
 
     if (albumWorld_ == AlbumWorld::Artist) {
         const int viewH = rcTrackPanel_.bottom - rcTrackPanel_.top;
@@ -4011,30 +4012,69 @@ void PlayerWindow::scrollAlbumView(int delta) {
             artistRowScroll_.row  = artistScrollY_ / pitch;
             artistRowScroll_.free = (float)(artistRowScroll_.row * pitch);
         }
-        // Shifted coordinates: display row 0 is shifted row 1, so a snap
-        // through shifted row 0 leaves artist world without a mixed frame.
+        const bool atTop = artistScrollY_ <= 0;
+        if (!touch) {
+            // A wheel notch page-steps the artist document. At the portrait,
+            // an upward notch belongs to the page-turn gesture: no scrolling
+            // happened, so the boundary rule decides whether it turns back to
+            // the last disc or just rests and shows the up-arrow.
+            if (atTop && delta > 0) {
+                if (albumPagerWheel(albumPager_, delta, steadyMs(), false) ==
+                    AlbumPagerResult::Turn) {
+                    albumWorld_ = AlbumWorld::Album;
+                    artistScrollY_ = 0;
+                    artistRowScroll_ = {};
+                    artistLeaveCue_ = false;
+                    albumPagerArmed_ = false;
+                    albumPager_ = {};
+                    albumPager_.arriving = true;
+                    albumPager_.tailUntilMs = steadyMs() + kAlbumPageGestureMs;
+                    hoverTrackIdx_ = -1;
+                    hoverVariantIdx_ = -1;
+                    invalidate();
+                } else {
+                    artistScrollY_ = 0;
+                    artistRowScroll_ = {};
+                    artistLeaveCue_ = true;
+                    invalidate();
+                }
+                return;
+            }
+            const int pageRows = std::max(1, viewH / pitch);
+            const float perUnit = (float)pageRows * (float)pitch / 120.0f;
+            if (!grid::scrollPages(artistRowScroll_, -(float)delta * perUnit,
+                                   pitch, pageRows, maxRow))
+                return;
+            artistScrollY_ = artistRowScroll_.row * pitch;
+            if (artistScrollY_ <= 0) {
+                // Landed on the portrait from the text. This notch arms the
+                // tail; it does not itself leave. The arrow may show now.
+                artistLeaveCue_ = true;
+                albumPagerArmed_ = false;
+                albumPagerWheel(albumPager_, delta, steadyMs(), true);
+            } else {
+                artistLeaveCue_ = false;
+                albumPagerArmed_ = false;
+                albumPager_ = {};
+            }
+            invalidate();
+            return;
+        }
+        // Touch tracks the finger and snaps a row at a time. Shifted
+        // coordinates: display row 0 is shifted row 1, so a snap through
+        // shifted row 0 leaves artist world without a mixed frame.
         grid::RowScroll shifted = artistRowScroll_;
         shifted.row  += 1;
         shifted.free += (float)pitch;
-        const bool touch = host_ && host_->inputIsTouch();
-        const bool atTop = artistScrollY_ <= 0;
-        const float perUnit = touch ? 1.0f : (float)pitch / 120.0f;
         const int shiftedMax = maxRow + 1;
-        if (!grid::scrollRows(shifted, -(float)delta * perUnit, pitch, shiftedMax))
+        if (!grid::scrollRows(shifted, -(float)delta, pitch, shiftedMax))
             return;
         if (shifted.row <= 0) {
-            // The notch that arrives at the top belongs to the roll that
-            // got there. Leaving is a later gesture: on a wheel, two
-            // detents close together once that roll has gone quiet; on a
-            // touchscreen, the drag after the one that rested here. A
-            // continuous roll up the biography stops on the portrait.
-            bool turn = false;
-            if (touch)
-                turn = albumPagerArmed_;
-            else
-                turn = albumPagerWheel(albumPager_, delta, steadyMs(), !atTop) ==
-                       AlbumPagerResult::Turn;
-            if (!turn) {
+            // The drag that arrives at the top belongs to the stroke that
+            // got there. Leaving is a later gesture: on a touchscreen, the
+            // drag after the one that rested here. A continuous drag up the
+            // biography stops on the portrait.
+            if (!albumPagerArmed_) {
                 artistScrollY_ = 0;
                 artistRowScroll_ = {};
                 artistLeaveCue_ = true;
@@ -4059,15 +4099,10 @@ void PlayerWindow::scrollAlbumView(int delta) {
         artistRowScroll_.dir  = shifted.dir;
         artistScrollY_ = artistRowScroll_.row * pitch;
         if (artistScrollY_ <= 0) {
-            // Landed on the portrait from the text. This notch arms the
-            // tail; it does not itself leave. The arrow may show now.
             artistLeaveCue_ = true;
-            if (!touch)
-                albumPagerWheel(albumPager_, delta, steadyMs(), true);
         } else {
             artistLeaveCue_ = false;
             albumPagerArmed_ = false;
-            if (!touch) albumPager_ = {};
         }
         invalidate();
         return;
@@ -4089,9 +4124,8 @@ void PlayerWindow::scrollAlbumView(int delta) {
     const bool atMax = albumListAtEnd();
     const bool atStart = trackScrollY_ <= 0;
     // After scrollDelta(), a negative value moves toward the end (see
-    // scrollDiscrete: it feeds -delta into scrollRows).
+    // scrollDiscrete: it feeds -delta into scrollPages/scrollRows).
     const bool towardEnd = delta < 0;
-    const bool touch = host_ && host_->inputIsTouch();
 
     // One gesture turns one page. On a wheel the gesture is two detents
     // close together, after the roll that arrived here has gone quiet.
@@ -4161,8 +4195,11 @@ void PlayerWindow::scrollAlbumView(int delta) {
     if (!towardEnd) albumPagerArmed_ = false;
     const bool wasAtEnd = atMax;
     const bool wasAtStart = atStart;
+    const int headerH = albumDiscCount_ > 1
+        ? (int)metrics_.space(SP_LG + SP_SM) : 0;
     scrollDiscrete(trackRowScroll_, trackScrollY_, delta, pitch,
-                   albumWorldContentH_, viewH);
+                   albumWorldContentH_, viewH,
+                   std::max(1, (viewH - headerH) / pitch));
     if (touch) return;
     // The notch that lands on a boundary belongs to the roll. It arms the
     // tail; it is not the first half of the pair.
@@ -5801,17 +5838,26 @@ void PlayerWindow::syncTrackScroll(int y) {
 
 // -- Every surface scrolls by whole steps, and never animates ---------------
 //
-// Two positions, on purpose. `s` follows the input continuously -- the
-// finger's own pixels on a touch screen, and on a desktop one wheel notch
-// scaled to exactly one pitch. `offsetPx` is where the list snaps, always a
-// whole number of steps; it is the only thing drawn or hit-tested. There is
-// no in-between frame: the offset is one row or the next. A lift is a stop.
+// Two positions, on purpose. `s` follows the input continuously and
+// `offsetPx` is where the list snaps; it is the only thing drawn or
+// hit-tested. There is no in-between frame.
 //
-// It is also the cheapest version there is. A slow drag that has not crossed
-// a threshold changes nothing on screen, so it asks for no frame at all --
+// A touch drag is the finger's own pixels, row-snapped by grid::scrollRows
+// (a row changes after 0.2 of its pitch, then once per row; a lift stops).
+// A desktop wheel notch is one whole page of rows via grid::scrollPages: the
+// page is the whole rows that fit the viewport, and it lands on a page stop
+// so one notch turns a screenful like a document page instead of walking a
+// row at a time. A wheel event larger than one detent turns that many pages;
+// small continuous wheel deltas accumulate into detents. The sign is the one
+// scrollDelta() already applied: a positive delta LOWERS the offset, and
+// scrollRows()/scrollPages() count toward the end as positive.
+//
+// It is also the cheapest version there is. A slow drag or sub-threshold
+// wheel movement changes nothing on screen, so it asks for no frame at all --
 // invalidate() only runs when the row actually changes.
 void PlayerWindow::scrollDiscrete(grid::RowScroll& s, int& offsetPx, int delta,
-                                  int pitch, int contentH, int viewH) {
+                                  int pitch, int contentH, int viewH,
+                                  int pageRows) {
     if (pitch <= 0) return;
     const int maxRow = std::max(0, (contentH - viewH) / pitch);
 
@@ -5825,21 +5871,30 @@ void PlayerWindow::scrollDiscrete(grid::RowScroll& s, int& offsetPx, int delta,
         s.free = (float)(s.row * pitch);
     }
 
-    // One notch is +/-120 on both desktops, so pitch/120 makes it one row.
-    // A touchpad's small continuous deltas then add up to rows in proportion.
-    // The sign: a positive delta LOWERS the offset (see scrollDelta()), and
-    // scrollRows() counts toward the end as positive.
     const bool touch = host_ && host_->inputIsTouch();
-    const float perUnit = touch ? 1.0f : (float)pitch / 120.0f;
-    if (!grid::scrollRows(s, -(float)delta * perUnit, pitch, maxRow))
-        return;
+    if (touch) {
+        if (!grid::scrollRows(s, -(float)delta, pitch, maxRow))
+            return;
+    } else {
+        if (pageRows <= 0) pageRows = std::max(1, viewH / pitch);
+        pageRows = std::max(1, pageRows);
+        // One notch is +/-120 on both desktops, so scale it to one page of
+        // whole rows. Smooth devices accumulate in grid::scrollPages().
+        const float perUnit = (float)pageRows * (float)pitch / 120.0f;
+        if (!grid::scrollPages(s, -(float)delta * perUnit, pitch, pageRows,
+                               maxRow))
+            return;
+    }
     offsetPx = s.row * pitch;
     invalidate();
 }
 
 void PlayerWindow::scrollGridRows(int delta) {
+    // The grid viewport includes its top/bottom pads; gridRows_ is the whole
+    // rows that fit inside them, so one page is exactly gridRows_ rows.
     scrollDiscrete(gridRowScroll_, gridScrollY_, delta, gridStepY_,
-                   gridTotalHeight_, rcGrid_.bottom - rcGrid_.top);
+                   gridTotalHeight_, rcGrid_.bottom - rcGrid_.top,
+                   std::max(1, gridRows_));
 }
 
 // x,y are client-relative (the host converts from whatever coordinate space

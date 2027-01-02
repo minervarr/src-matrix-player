@@ -28,11 +28,11 @@
 // is ever cut at the bottom of the grid, by construction rather than by luck.
 //
 // SCROLL. Every list in the app scrolls this way: by whole steps, never a
-// partial one, and with no animation. The offset is either one row or the
-// next, and the next frame simply draws it. The input is still tracked
-// continuously -- a finger's own pixels, or a wheel notch scaled to one row --
-// so a drag's distance is the finger's travel. A lift is a stop; there is no
-// coasting. See scrollRows().
+// partial one, and with no animation. A finger drag tracks continuously and
+// snaps a row at a time (scrollRows); a desktop wheel notch advances one
+// whole page of rows (scrollPages), so a long list turns like the pages of a
+// document instead of walking row by row. A lift is a stop; there is no
+// coasting.
 namespace grid {
 
 struct Shape {
@@ -59,8 +59,12 @@ Shape computeShape(int usableW, int usableH, int tilePitch, int artMargin,
 // that a finger resting on the glass cannot flicker between two rows.
 inline constexpr float kRowSnapThreshold = 0.2f;
 
+// The same rule for a page step: a page turns after 0.2 of a page's travel
+// and then once per whole page.
+inline constexpr float kPageSnapThreshold = 0.2f;
+
 // The row-snapped scroll's whole state. `free` is the input's continuous
-// position in grid pixels, `row` is the row on screen, `dir` the direction of
+// position in pixels, `row` is the top row on screen, `dir` the direction of
 // the last movement (+1 toward the end, -1 toward the start, 0 at rest).
 struct RowScroll {
     float free = 0.0f;
@@ -84,6 +88,14 @@ struct RowScroll {
 // re-anchored, which is what keeps a drag's distance equal to travel / pitch
 // rows, no more and no less.
 bool scrollRows(RowScroll& s, float dpx, int pitch, int maxRow);
+
+// Move by `dpx` page-travel pixels (positive = toward the end). One page is
+// `pageRows` whole rows of `pitch` px; a page turn lands on a page stop:
+// 0, pageRows, 2*pageRows, ..., clamped to maxRow. Returns true when the top
+// row changed. The same 0.2 travel threshold and reversal re-anchor as
+// scrollRows, applied to a page instead of one row. This is the desktop
+// wheel's step (a standard 120-unit detent is exactly one page).
+bool scrollPages(RowScroll& s, float dpx, int pitch, int pageRows, int maxRow);
 
 // One release, as the grid orders it. `year` 0 means the file named no year.
 struct ReleaseKey {

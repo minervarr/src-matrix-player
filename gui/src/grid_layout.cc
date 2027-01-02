@@ -74,6 +74,51 @@ bool scrollRows(RowScroll& s, float dpx, int pitch, int maxRow) {
     return changed;
 }
 
+bool scrollPages(RowScroll& s, float dpx, int pitch, int pageRows, int maxRow) {
+    if (pitch <= 0 || pageRows <= 0) return false;
+    maxRow = std::max(0, maxRow);
+    if (maxRow == 0) {
+        s.row = 0;
+        s.free = 0.0f;
+        return false;
+    }
+    pageRows = std::clamp(pageRows, 1, maxRow);
+    const int maxPage = (maxRow + pageRows - 1) / pageRows;
+    const int d = dpx > 0.0f ? 1 : (dpx < 0.0f ? -1 : 0);
+    if (d == 0) return false;
+
+    const float P      = (float)pitch;
+    const float stepPx = (float)pageRows * P;
+    const float th     = kPageSnapThreshold * stepPx;
+
+    auto pageOfRow = [&](int row) {
+        if (row <= 0) return 0;
+        if (row >= maxRow) return maxPage;
+        return std::min(maxPage, row / pageRows);
+    };
+
+    // A reversal (or the first movement) re-anchors to the page on screen,
+    // so the threshold is measured from here, exactly as scrollRows does per
+    // row. The free position is in page-travel pixels, not row pixels.
+    const int currentPage = pageOfRow(s.row);
+    if (d != s.dir) {
+        s.free = (float)currentPage * stepPx;
+        s.dir  = d;
+    }
+    s.free = std::clamp(s.free + dpx, 0.0f, (float)maxPage * stepPx);
+
+    int targetPage = d > 0 ? (int)std::floor((s.free - th) / stepPx) + 1
+                           : (int)std::ceil ((s.free + th) / stepPx) - 1;
+    targetPage = std::clamp(targetPage, 0, maxPage);
+    // Never let a forward move step backward, or the reverse.
+    targetPage = d > 0 ? std::max(targetPage, currentPage)
+                       : std::min(targetPage, currentPage);
+    const int targetRow = std::min(targetPage * pageRows, maxRow);
+    const bool changed = targetRow != s.row;
+    s.row = targetRow;
+    return changed;
+}
+
 namespace {
 
 std::string foldArtist(const std::string& s) {

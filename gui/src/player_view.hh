@@ -448,25 +448,30 @@ private:
     // ── Scrolling: one rule, one place ──────────────────────────────────────
     //
     // Every surface snaps by its own pitch, the same way the album grid does:
-    // no animation, no in-between frame, a row after 0.2 of a row's travel
-    // and then once per row. scrollDelta() applies the DIRECTION (a host's
-    // raw wheel into the app's sense). scrollDiscrete() is the rest -- it
-    // feeds grid::scrollRows and writes offset = row * pitch. snapScroll()
-    // is the draw-time heal: an already-snapped offset that has to come back
-    // inside a shorter list, still on a whole step.
+    // no animation, no in-between frame. A finger drag tracks continuously
+    // and changes one row after 0.2 of a row's travel (grid::scrollRows); a
+    // desktop wheel notch advances one whole page of rows (grid::scrollPages),
+    // so lists turn page by page like a document. scrollDelta() applies the
+    // DIRECTION (a host's raw wheel into the app's sense). scrollDiscrete()
+    // is the rest -- it writes offset = row * pitch. pageRows is the number
+    // of whole rows in the viewport when the list has a fixed header or pad
+    // that viewH alone would misread; 0 derives it from viewH / pitch.
+    // snapScroll() is the draw-time heal: an already-snapped offset that has
+    // to come back inside a shorter list, still on a whole step.
     int  scrollDelta(int rawDelta) const;
     static int snapScroll(int offset, int contentH, int viewH, int pitch);
     void scrollDiscrete(grid::RowScroll& s, int& offsetPx, int delta,
-                        int pitch, int contentH, int viewH);
+                        int pitch, int contentH, int viewH, int pageRows = 0);
     // trackScrollY_ and trackRowScroll_ are one position. A disc change
     // writes both, or the next notch restarts from a stale row.
     void syncTrackScroll(int y);
     // The album grid: scrollDiscrete on gridRowScroll_ / gridScrollY_,
     // pitch gridStepY_. Kept as a one-liner so onMouseWheel stays short.
     void scrollGridRows(int delta);
-    // Album view: discrete track-row steps. The list clamps on the last
-    // track; a NEW gesture after that (next wheel notch, or a new drag) is
-    // what opens the artist page. The same stroke cannot do both.
+    // Album view: wheel notches turn whole pages of track rows; touch still
+    // snaps one row at a time. The list clamps on the last track; a NEW
+    // gesture after that (next wheel notch, or a new drag) is what opens the
+    // artist page. The same stroke cannot do both.
     void scrollAlbumView(int delta);
     bool albumListAtEnd() const;
 
@@ -996,7 +1001,8 @@ private:
     // direction it last moved (grid::RowScroll). gridScrollY_ is always
     // rowScroll.row * gridStepY_ -- a whole number of rows -- and it is the
     // only offset anything draws or hit-tests with. A drag's travel decides
-    // how far; a lift stops. See scrollGridRows().
+    // how far; a wheel notch turns one page of whole rows; a lift stops. See
+    // scrollGridRows().
     grid::RowScroll gridRowScroll_;
 
     // Sidebar search box — live-filters the album grid. gridIndices_ is the
